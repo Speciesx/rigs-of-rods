@@ -1,3 +1,4 @@
+OGRE_NATIVE_GLSL_VERSION_DIRECTIVE
 // --------------------------------------------------------------------------------
 // This source file is part of SkyX.
 // Copyright (C) 2009-2012 Xavier Verguin Gonzalez <xavyiy@gmail.com>
@@ -36,14 +37,14 @@ float scaleFunc(float fCos, float scaleDepth)
 #define SKYX_MAX_SAMPLES 8
 
 MAIN_PARAMETERS
-IN(vec4 iPosition, POSITION)
+IN(vec4 vertex, POSITION)
 OUT(vec3 vRayleighColor, TEXCOORD0)
 OUT(vec3 vDirection, TEXCOORD1)
 MAIN_DECLARATION
 {
-    gl_Position = mul(uWorldViewProj, iPosition);
+    gl_Position = mul(uWorldViewProj, vertex);
 
-    vec3 vertexWorldPos = mul(uWorld, iPosition).xyz;
+    vec3 vertexWorldPos = mul(uWorld, vertex).xyz;
 
     // Ray from the camera to the vertex; its length is the far point of the ray through the atmosphere
     vec3 v3Pos;

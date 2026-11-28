@@ -1,3 +1,4 @@
+OGRE_NATIVE_GLSL_VERSION_DIRECTIVE
 // --------------------------------------------------------------------------------
 // This source file is part of SkyX.
 // Copyright (C) 2009-2012 Xavier Verguin Gonzalez <xavyiy@gmail.com>
@@ -16,10 +17,10 @@ OGRE_UNIFORMS(
 )
 
 MAIN_PARAMETERS
-IN(vec4 iPosition, POSITION)
-IN(vec3 i3DCoord, TEXCOORD0)
-IN(vec2 iNoiseUV, TEXCOORD1)
-IN(float iOpacity, TEXCOORD2)
+IN(vec4 vertex, POSITION)
+IN(vec3 uv0, TEXCOORD0)
+IN(vec2 uv1, TEXCOORD1)
+IN(float uv2, TEXCOORD2)
 OUT(vec3 v3DCoord, TEXCOORD0)
 OUT(vec2 vNoiseUV, TEXCOORD1)
 OUT(float vOpacity, TEXCOORD2)
@@ -27,14 +28,14 @@ OUT(vec3 vEyePixel, TEXCOORD3)
 OUT(float vDistance, TEXCOORD4)
 MAIN_DECLARATION
 {
-    gl_Position = mul(uWorldViewProj, iPosition);
+    gl_Position = mul(uWorldViewProj, vertex);
     // Never clip at the far plane: Hydrax renders reflection/refraction with an oblique near clip plane,
     // which tilts the far plane and cut holes into the sky (water-coloured "black spots").
     gl_Position.z = min(gl_Position.z, gl_Position.w * 0.99999);
 
-    v3DCoord = i3DCoord;                                        // 3D coords
-    vNoiseUV = iNoiseUV;                                        // noise coords
-    vOpacity = iOpacity;                                        // opacity
-    vEyePixel = normalize(iPosition.xyz - uCameraPosition);     // eye to pixel vector
-    vDistance = length(vec2(iPosition.x, iPosition.z)) / uRadius; // distance in [0,1]
+    v3DCoord = uv0;                                        // 3D coords
+    vNoiseUV = uv1;                                        // noise coords
+    vOpacity = uv2;                                        // opacity
+    vEyePixel = normalize(vertex.xyz - uCameraPosition);     // eye to pixel vector
+    vDistance = length(vec2(vertex.x, vertex.z)) / uRadius; // distance in [0,1]
 }

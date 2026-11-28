@@ -1,3 +1,4 @@
+OGRE_NATIVE_GLSL_VERSION_DIRECTIVE
 // --------------------------------------------------------------------------------
 // This source file is part of SkyX.
 // Copyright (C) 2009-2012 Xavier Verguin Gonzalez <xavyiy@gmail.com>

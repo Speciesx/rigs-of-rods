@@ -1,3 +1,4 @@
+OGRE_NATIVE_GLSL_VERSION_DIRECTIVE
 // --------------------------------------------------------------------------------
 // This source file is part of SkyX.
 // Copyright (C) 2009-2012 Xavier Verguin Gonzalez <xavyiy@gmail.com>
@@ -34,10 +35,10 @@ float scaleFunc(float fCos, float scaleDepth)
 #define SKYX_MAX_SAMPLES 8
 
 MAIN_PARAMETERS
-IN(vec4 iPosition, POSITION)
-IN(vec3 iNPosition, TEXCOORD0)
-IN(vec2 iUV, TEXCOORD1)
-IN(float iOpacity, TEXCOORD2)
+IN(vec4 vertex, POSITION)
+IN(vec3 uv0, TEXCOORD0)
+IN(vec2 uv1, TEXCOORD1)
+IN(float uv2, TEXCOORD2)
 OUT(vec2 vUV, TEXCOORD0)
 OUT(vec3 vRayleighColor, TEXCOORD1)
 OUT(vec3 vMieColor, TEXCOORD2)
@@ -46,12 +47,12 @@ OUT(float vOpacity, TEXCOORD4)
 OUT(float vHeight, TEXCOORD5)
 MAIN_DECLARATION
 {
-    gl_Position = mul(uWorldViewProj, iPosition);
+    gl_Position = mul(uWorldViewProj, vertex);
     // Never clip at the far plane: Hydrax renders reflection/refraction with an oblique near clip plane,
     // which tilts the far plane and cut holes into the sky (water-coloured "black spots").
     gl_Position.z = min(gl_Position.z, gl_Position.w * 0.99999);
 
-    vec3 v3Pos = iNPosition;
+    vec3 v3Pos = uv0;
     v3Pos.y += uInnerRadius;
 
     vec3 v3Ray = v3Pos - uCameraPos;
@@ -92,7 +93,7 @@ MAIN_DECLARATION
     vRayleighColor = color * (uInvWaveLength * uKrESun);
     vMieColor      = color * uKmESun;
     vDirection     = uCameraPos - v3Pos;
-    vUV = iUV;
-    vOpacity = iOpacity;
-    vHeight = 1.0 - iNPosition.y;
+    vUV = uv1;
+    vOpacity = uv2;
+    vHeight = 1.0 - uv0.y;
 }

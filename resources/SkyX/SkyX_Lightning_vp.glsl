@@ -1,3 +1,4 @@
+OGRE_NATIVE_GLSL_VERSION_DIRECTIVE
 // --------------------------------------------------------------------------------
 // This source file is part of SkyX.
 // Copyright (C) 2009-2012 Xavier Verguin Gonzalez <xavyiy@gmail.com>
@@ -15,25 +16,25 @@ OGRE_UNIFORMS(
 )
 
 MAIN_PARAMETERS
-IN(vec4 iPosition, POSITION)
-IN(vec4 iColor, COLOR)
-IN(vec2 iUV, TEXCOORD0)
+IN(vec4 vertex, POSITION)
+IN(vec4 colour, COLOR)
+IN(vec2 uv0, TEXCOORD0)
 OUT(vec3 vUV, TEXCOORD0)
 OUT(vec4 vData, TEXCOORD1)
 MAIN_DECLARATION
 {
-    gl_Position = mul(uWorldViewProj, iPosition);
-    vUV.xy = iUV;
+    gl_Position = mul(uWorldViewProj, vertex);
+    vUV.xy = uv0;
 
     // Alpha
     vUV.z = uData.x;
 
-    if (iColor.x > 0.5)
+    if (colour.x > 0.5)
     {
         // Reverse the y coord and mark it
         vUV.y = 2.0 + (1.0 - vUV.y);
     }
 
-    vData.xy = iColor.yz;
+    vData.xy = colour.yz;
     vData.zw = uData.yz;
 }
