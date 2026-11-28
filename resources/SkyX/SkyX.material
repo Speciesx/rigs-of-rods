@@ -456,8 +456,20 @@ vertex_program SkyX_Skydome_VP_GLSL glsl
     }
 }
 	
+vertex_program SkyX_Skydome_VP_UNI glsl hlsl glslang
+{
+    source SkyX_Skydome_vp.glsl
+    target vs_3_0 vs_4_0
+
+    default_params
+    {
+        param_named_auto uWorldViewProj worldviewproj_matrix
+    }
+}
+
 vertex_program SkyX_Skydome_VP unified
 {
+    delegate SkyX_Skydome_VP_UNI
     delegate SkyX_Skydome_VP_HLSL
     delegate SkyX_Skydome_VP_GLSL
 }
@@ -484,8 +496,20 @@ fragment_program SkyX_Skydome_STARFIELD_LDR_FP_GLSL glsl
     }
 }
 	
+fragment_program SkyX_Skydome_STARFIELD_LDR_FP_UNI glsl hlsl glslang
+{
+    source SkyX_Skydome_fp.glsl
+    target ps_3_0 ps_4_0
+    preprocessor_defines LDR=1;STARFIELD=1
+
+    default_params
+    {
+    }
+}
+
 fragment_program SkyX_Skydome_STARFIELD_LDR_FP unified
 {
+    delegate SkyX_Skydome_STARFIELD_LDR_FP_UNI
     delegate SkyX_Skydome_STARFIELD_LDR_FP_HLSL
     delegate SkyX_Skydome_STARFIELD_LDR_FP_GLSL
 }
@@ -512,8 +536,20 @@ fragment_program SkyX_Skydome_STARFIELD_HDR_FP_GLSL glsl
     }
 }
 	
+fragment_program SkyX_Skydome_STARFIELD_HDR_FP_UNI glsl hlsl glslang
+{
+    source SkyX_Skydome_fp.glsl
+    target ps_3_0 ps_4_0
+    preprocessor_defines STARFIELD=1
+
+    default_params
+    {
+    }
+}
+
 fragment_program SkyX_Skydome_STARFIELD_HDR_FP unified
 {
+    delegate SkyX_Skydome_STARFIELD_HDR_FP_UNI
     delegate SkyX_Skydome_STARFIELD_HDR_FP_HLSL
     delegate SkyX_Skydome_STARFIELD_HDR_FP_GLSL
 }
@@ -540,8 +576,20 @@ fragment_program SkyX_Skydome_LDR_FP_GLSL glsl
     }
 }
 	
+fragment_program SkyX_Skydome_LDR_FP_UNI glsl hlsl glslang
+{
+    source SkyX_Skydome_fp.glsl
+    target ps_3_0 ps_4_0
+    preprocessor_defines LDR=1
+
+    default_params
+    {
+    }
+}
+
 fragment_program SkyX_Skydome_LDR_FP unified
 {
+    delegate SkyX_Skydome_LDR_FP_UNI
     delegate SkyX_Skydome_LDR_FP_HLSL
     delegate SkyX_Skydome_LDR_FP_GLSL
 }
@@ -566,8 +614,19 @@ fragment_program SkyX_Skydome_HDR_FP_GLSL glsl
     }
 }
 	
+fragment_program SkyX_Skydome_HDR_FP_UNI glsl hlsl glslang
+{
+    source SkyX_Skydome_fp.glsl
+    target ps_3_0 ps_4_0
+
+    default_params
+    {
+    }
+}
+
 fragment_program SkyX_Skydome_HDR_FP unified
 {
+    delegate SkyX_Skydome_HDR_FP_UNI
     delegate SkyX_Skydome_HDR_FP_HLSL
     delegate SkyX_Skydome_HDR_FP_GLSL
 }
