@@ -44,8 +44,20 @@ vertex_program SkyX_Clouds_VP_GLSL glsl
     }
 }
 	
+vertex_program SkyX_Clouds_VP_UNI glsl hlsl glslang
+{
+    source SkyX_Clouds_vp.glsl
+    target vs_3_0 vs_4_0
+
+    default_params
+    {
+        param_named_auto uWorldViewProj worldviewproj_matrix
+    }
+}
+
 vertex_program SkyX_Clouds_VP unified
 {
+    delegate SkyX_Clouds_VP_UNI
     delegate SkyX_Clouds_VP_GLSL
     delegate SkyX_Clouds_VP_HLSL
 }
@@ -72,8 +84,23 @@ fragment_program SkyX_Clouds_LDR_FP_GLSL glsl
     }
 }
 	
+fragment_program SkyX_Clouds_LDR_FP_UNI glsl hlsl glslang
+{
+    source SkyX_Clouds_fp.glsl
+    target ps_3_0 ps_4_0
+    preprocessor_defines LDR
+
+    default_params
+    {
+        param_named uClouds int 0
+        param_named uCloudsNormal int 1
+        param_named uCloudsTile int 2
+    }
+}
+
 fragment_program SkyX_Clouds_LDR_FP unified
 {
+    delegate SkyX_Clouds_LDR_FP_UNI
     delegate SkyX_Clouds_LDR_FP_GLSL
     delegate SkyX_Clouds_LDR_FP_HLSL
 }
@@ -98,8 +125,22 @@ fragment_program SkyX_Clouds_HDR_FP_GLSL glsl
     }
 }
 	
+fragment_program SkyX_Clouds_HDR_FP_UNI glsl hlsl glslang
+{
+    source SkyX_Clouds_fp.glsl
+    target ps_3_0 ps_4_0
+
+    default_params
+    {
+        param_named uClouds int 0
+        param_named uCloudsNormal int 1
+        param_named uCloudsTile int 2
+    }
+}
+
 fragment_program SkyX_Clouds_HDR_FP unified
 {
+    delegate SkyX_Clouds_HDR_FP_UNI
     delegate SkyX_Clouds_HDR_FP_GLSL
     delegate SkyX_Clouds_HDR_FP_HLSL
 }
