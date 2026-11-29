@@ -33,11 +33,16 @@
 // float3 and a fragment shader reading float2 from the same TEXCOORD still link, like in D3D/Cg.
 // Sampler units (`TEXUNITn`, `register(sN)` or declaration order of the used samplers) are returned
 // to the caller, which sets them as `param_named <sampler> int <unit>` - GLSL has no other way.
+//
+// Vulkan (version VULKAN, compiled by OGRE's "glslang" programs to SPIR-V): uniforms go into the
+// `OgreUniforms` block (binding 0 vertex, 1 fragment, row_major like OGRE's matrices), samplers get
+// `layout(binding = unit + 2)`, attributes and varyings explicit locations. No `param_named` needed.
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -45,6 +50,9 @@
 
 namespace RoR {
 namespace CgToGlsl {
+
+/// `version` for Vulkan: GLSL 460 for OGRE's "glslang" programs.
+const int VULKAN = 1460;
 
 struct Sampler
 {
@@ -374,7 +382,7 @@ class Translator
 {
 public:
     Translator(const std::string& src, const std::string& entry, bool fragment, int version)
-        : m_t(Lex(src)), m_entryName(entry), m_fragment(fragment), m_version(version) {}
+        : m_t(Lex(src)), m_entryName(entry), m_fragment(fragment), m_version(version >= VULKAN ? 460 : version), m_vulkan(version >= VULKAN) {}
 
     Result Run()
     {
@@ -396,23 +404,28 @@ public:
         std::string mainFn = BuildMain();
         std::string out = Prelude();
         out += m_ioDecls;
+        std::string funcs; // Vulkan: after the uniform block, which needs all uniforms
         for (const Item& item : m_items)
         {
+            std::string& dst = (m_vulkan && !funcs.empty()) ? funcs : out;
             switch (item.kind)
             {
-            case Item::DIRECTIVE: out += "\n" + item.directive + "\n"; break;
-            case Item::STRUCT: out += EmitStruct(m_structs[item.index]); break;
-            case Item::GLOBAL: out += EmitGlobal(item.globals); break;
+            case Item::DIRECTIVE: dst += "\n" + item.directive + "\n"; break;
+            case Item::STRUCT: dst += EmitStruct(m_structs[item.index]); break;
+            case Item::GLOBAL: dst += EmitGlobal(item.globals); break;
             case Item::FUNC:
             {
                 const Func& f = m_funcs[item.index];
                 if (!m_reachable.count(f.name)) break;
-                if (&f == m_entry) out += EmitEntryUniforms();
-                out += EmitFunc(f);
+                if (&f == m_entry) dst += EmitEntryUniforms();
+                (m_vulkan ? funcs : out) += EmitFunc(f);
                 break;
             }
             }
         }
+        if (m_vulkan && !m_uniformBlock.empty())
+            out += "layout(binding = " + std::string(m_fragment ? "1" : "0") + ", row_major) uniform OgreUniforms\n{\n" + m_uniformBlock + "};\n";
+        out += funcs;
         out += mainFn;
         res.glsl = out;
         res.ok = true;
@@ -622,6 +635,7 @@ private:
                 unit = next++;
             }
             res.samplers.push_back({ Rename(v->name), unit });
+            m_units[Rename(v->name)] = unit;
         }
     }
 
@@ -658,6 +672,11 @@ private:
             else q = "uniform ";
             if (q == "uniform " && !UsedInReachable(v.name))
                 continue; // uniform of another entry point
+            if (q == "uniform " && m_vulkan)
+            {
+                out += VulkanUniform(type, Rename(v.name), v.arr);
+                continue;
+            }
             out += q + type + " " + Rename(v.name) + v.arr;
             if (!v.init.empty() && q != "uniform ")
                 out += " = " + EmitInit(v.init, type, v.arr);
@@ -751,8 +770,27 @@ private:
         std::string out;
         for (const Var& p : m_entry->params)
             if (IsEntryUniform(p))
-                out += "uniform " + GlslType(p.type) + " " + Rename(p.name) + p.arr + ";\n";
+            {
+                if (m_vulkan)
+                    out += VulkanUniform(GlslType(p.type), Rename(p.name), p.arr);
+                else
+                    out += "uniform " + GlslType(p.type) + " " + Rename(p.name) + p.arr + ";\n";
+            }
         return out;
+    }
+
+    /// Vulkan: sampler with its binding, other uniforms are collected into `OgreUniforms`.
+    std::string VulkanUniform(const std::string& type, const std::string& name, const std::string& arr)
+    {
+        if (!IsSamplerType(type))
+        {
+            m_uniformBlock += "    " + type + " " + name + arr + ";\n";
+            return std::string();
+        }
+        auto it = m_units.find(name);
+        if (it == m_units.end())
+            return std::string(); // unused
+        return "layout(binding = " + std::to_string(it->second + 2) + ") uniform " + type + " " + name + arr + ";\n";
     }
 
     // ---------------------------------------------------------------- implicit conversions
@@ -1082,6 +1120,35 @@ private:
         return std::string();
     }
 
+    /// Vulkan: OGRE's fixed attribute locations (GLSL_GL3Support / VertexElementSemantic).
+    std::string AttribLocation(const std::string& attr) const
+    {
+        if (!m_vulkan) return std::string();
+        static const std::map<std::string, int> locs = {
+            { "vertex", 0 }, { "blendWeights", 1 }, { "normal", 2 }, { "colour", 3 }, { "secondary_colour", 4 },
+            { "blendIndices", 7 }, { "tangent", 14 }, { "binormal", 15 } };
+        auto it = locs.find(attr);
+        const int loc = (it != locs.end()) ? it->second : 8 + std::atoi(attr.c_str() + 2); // uvN
+        return "layout(location = " + std::to_string(loc) + ") ";
+    }
+
+    /// Vulkan: varyings link by location - the same for every semantic in all shaders.
+    std::string VaryingLocation(const std::string& sem) const
+    {
+        if (!m_vulkan) return std::string();
+        int loc;
+        if (sem.compare(0, 8, "TEXCOORD") == 0)
+        {
+            const int n = std::atoi(sem.c_str() + 8);
+            loc = (n < 8) ? n : n + 2;
+        }
+        else if (sem == "COLOR0") loc = 8;
+        else if (sem == "COLOR1") loc = 9;
+        else if (sem == "FOG") loc = 18;
+        else loc = 19 + (int)(std::hash<std::string>()(sem) % 8);
+        return "layout(location = " + std::to_string(loc) + ") ";
+    }
+
     void DeclareIo(const std::string& decl)
     {
         if (m_declared.insert(decl).second) m_ioDecls += decl + "\n";
@@ -1098,12 +1165,12 @@ private:
         {
             const std::string attr = AttributeName(sem);
             if (attr.empty()) return std::string();
-            DeclareIo(std::string(InQual()) + " vec4 " + attr + ";");
+            DeclareIo(AttribLocation(attr) + InQual() + " vec4 " + attr + ";");
             return Swizzle(attr, glslType);
         }
         if (sem == "POSITION") return Swizzle("gl_FragCoord", glslType);
         if (sem == "VFACE" || sem == "FACE" || sem == "SV_ISFRONTFACE") return "(gl_FrontFacing ? 1.0 : -1.0)";
-        DeclareIo(std::string(InQual()) + " vec4 cg_v_" + sem + ";");
+        DeclareIo(VaryingLocation(sem) + InQual() + " vec4 cg_v_" + sem + ";");
         return Swizzle("cg_v_" + sem, glslType);
     }
 
@@ -1115,7 +1182,7 @@ private:
         {
             if (sem == "POSITION") return "gl_Position = cg_to4(" + value + ");";
             if (sem == "PSIZE") return "gl_PointSize = cg_float(" + value + ");";
-            DeclareIo(std::string(VaryingOutQual()) + " vec4 cg_v_" + sem + ";");
+            DeclareIo(VaryingLocation(sem) + VaryingOutQual() + " vec4 cg_v_" + sem + ";");
             m_written.insert(sem);
             return "cg_v_" + sem + " = cg_to4(" + value + ");";
         }
@@ -1209,7 +1276,7 @@ private:
             for (const char* sem : { "TEXCOORD0", "TEXCOORD1", "TEXCOORD2", "TEXCOORD3", "TEXCOORD4", "TEXCOORD5", "TEXCOORD6", "TEXCOORD7", "COLOR0", "COLOR1" })
             {
                 if (m_written.count(sem)) continue;
-                DeclareIo(std::string(VaryingOutQual()) + " vec4 cg_v_" + sem + ";");
+                DeclareIo(VaryingLocation(sem) + VaryingOutQual() + " vec4 cg_v_" + sem + ";");
                 defaults += std::string("    cg_v_") + sem + " = vec4(0.0);\n";
             }
         }
@@ -1387,6 +1454,9 @@ void sincos(vec4 x, out vec4 s, out vec4 c) { s = sin(x); c = cos(x); }
     std::string m_entryName;
     bool m_fragment;
     int m_version;
+    bool m_vulkan;
+    std::string m_uniformBlock;          // Vulkan: members of `OgreUniforms`
+    std::map<std::string, int> m_units;  // Vulkan: sampler -> unit
     std::vector<Item> m_items;
     std::vector<Struct> m_structs;
     std::set<std::string> m_structNames;
