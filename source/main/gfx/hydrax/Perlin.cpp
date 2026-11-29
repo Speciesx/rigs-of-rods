@@ -192,7 +192,7 @@ namespace Hydrax{namespace Noise
 						"oWorldUV.zw  = Scale*16;\n" +
 						"oScale = uScale;\n" +
 						"oCameraPos = uCameraPos,\n" +
-						"oCameraToPixel = iPosition - uCameraPos;\n"+
+						"oCameraToPixel = iPosition.xyz - uCameraPos;\n"+
 					"}\n";
 			}
 			break;
