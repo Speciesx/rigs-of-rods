@@ -18,10 +18,25 @@
 // along with Caelum. If not, see <http://www.gnu.org/licenses/>.
 //
 
+// Unified programs (OgreUnifiedShader.h) for D3D9/D3D11, GL3+ and Vulkan;
+// the older GLSL/HLSL programs are fallbacks.
+
 // --- vert ---
+
+vertex_program SkyX/PrecipitationVP_UNI glsl hlsl glslang
+{
+    source Precipitation_vp.glsl
+    target vs_3_0 vs_4_0
+
+    default_params
+    {
+        param_named_auto worldviewproj_matrix worldviewproj_matrix
+    }
+}
 
 vertex_program SkyX/PrecipitationVP unified
 {
+    delegate SkyX/PrecipitationVP_UNI
     delegate SkyX/PrecipitationVP_GLSL
     delegate SkyX/PrecipitationVP_HLSL
 }
@@ -51,8 +66,15 @@ vertex_program SkyX/PrecipitationVP_HLSL hlsl
 
 // --- frag ---
 
+fragment_program SkyX/PrecipitationFP_UNI glsl hlsl glslang
+{
+    source Precipitation_fp.glsl
+    target ps_3_0 ps_4_0
+}
+
 fragment_program SkyX/PrecipitationFP unified
 {
+    delegate SkyX/PrecipitationFP_UNI
     delegate SkyX/PrecipitationFP_GLSL
     delegate SkyX/PrecipitationFP_HLSL
 }
