@@ -252,6 +252,10 @@ namespace Hydrax
 			/// Camera.y - Plane.y difference
 			Ogre::Real mCameraPlaneDiff;
 
+			/// RoR: clip plane offset used for this update (see _getClipPlaneOffset())
+			Ogre::Real mPlaneOffset = 0;
+			bool mClipping = false;
+
 			void preRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
 			void postRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
 		};
@@ -298,6 +302,10 @@ namespace Hydrax
 
 			/// Camera.y - Plane.y difference
 			Ogre::Real mCameraPlaneDiff;
+
+			/// RoR: clip plane offset used for this update (see _getClipPlaneOffset())
+			Ogre::Real mPlaneOffset = 0;
+			bool mClipping = false;
 
 			void preRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
 			void postRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;

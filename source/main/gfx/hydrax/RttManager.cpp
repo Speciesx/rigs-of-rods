@@ -570,22 +570,36 @@ namespace Hydrax
 		}
 	}
 
+	/// RoR: offset of the refraction/depth clip plane from the water ('planes error'), kept at least
+	/// MIN_CAMERA_DISTANCE away from the camera. An oblique near clip plane right in front of the camera ruins the depth
+	/// precision of the whole projection: wrong occlusion, black areas and stretched streaks in the refraction and
+	/// depth maps (dark patches in the water at the shore, at some camera heights only). Returns false when the camera
+	/// is too close to the water for a clip plane at all.
+	static bool _getClipPlaneOffset(Hydrax* h, Ogre::Real& offset)
+	{
+		const Ogre::Real MIN_CAMERA_DISTANCE = 2.0f;
+		const Ogre::Real cameraHeight = Ogre::Math::Abs(h->getPosition().y - h->getCamera()->getDerivedPosition().y);
+		offset = std::min<Ogre::Real>(h->getPlanesError(), cameraHeight - MIN_CAMERA_DISTANCE);
+		return offset >= 0;
+	}
+
     void RttManager::CRefractionListener::preRenderTargetUpdate(const Ogre::RenderTargetEvent& evt)
     {
 		Hydrax *mHydrax = mRttManager->mHydrax;
 
         mHydrax->getMesh()->getEntity()->setVisible(false);
 		
-		if (Ogre::Math::Abs(mHydrax->getPosition().y - mHydrax->getCamera()->getDerivedPosition().y) > mHydrax->getPlanesError())
+		mClipping = _getClipPlaneOffset(mHydrax, mPlaneOffset);
+		if (mClipping)
 		{
 			if (mHydrax->_isCurrentFrameUnderwater())
 		    {
 				mRttManager->mPlanes[RTT_REFRACTION]->normal = -mRttManager->mPlanes[RTT_REFRACTION]->normal;
-                mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,-mHydrax->getPlanesError(),0);
+                mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,-mPlaneOffset,0);
 		    }
 		    else
 		    {
-			    mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,mHydrax->getPlanesError(),0);
+			    mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,mPlaneOffset,0);
 		    }   
 
             mHydrax->getCamera()->enableCustomNearClipPlane(mRttManager->mPlanes[RTT_REFRACTION]);
@@ -598,16 +612,16 @@ namespace Hydrax
 
         mHydrax->getMesh()->getEntity()->setVisible(true);
 
-		if (Ogre::Math::Abs(mHydrax->getPosition().y - mHydrax->getCamera()->getDerivedPosition().y) > mHydrax->getPlanesError())
+		if (mClipping)
 		{
 			if (mHydrax->_isCurrentFrameUnderwater())
 		    {
 				mRttManager->mPlanes[RTT_REFRACTION]->normal = -mRttManager->mPlanes[RTT_REFRACTION]->normal;
-                mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,+mHydrax->getPlanesError(),0);
+                mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,+mPlaneOffset,0);
 		    }
 		    else
 		    {
-			    mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,-mHydrax->getPlanesError(),0);
+			    mRttManager->mPlanes[RTT_REFRACTION]->getParentNode()->translate(0,-mPlaneOffset,0);
 		    }   
 
             mHydrax->getCamera()->disableCustomNearClipPlane();
@@ -639,16 +653,17 @@ namespace Hydrax
             EntityIterator.moveNext();
         }
 
-		if (Ogre::Math::Abs(mHydrax->getPosition().y - mHydrax->getCamera()->getDerivedPosition().y) > mHydrax->getPlanesError())
+		mClipping = _getClipPlaneOffset(mHydrax, mPlaneOffset);
+		if (mClipping)
 		{
 			if (mHydrax->_isCurrentFrameUnderwater())
 		    {
 				mRttManager->mPlanes[RTT_DEPTH]->normal = -mRttManager->mPlanes[RTT_DEPTH]->normal;
-                mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,-mHydrax->getPlanesError(),0);
+                mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,-mPlaneOffset,0);
 		    }
 		    else
 		    {
-			    mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,mHydrax->getPlanesError(),0);
+			    mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,mPlaneOffset,0);
 				mHydrax->getCamera()->enableCustomNearClipPlane(mRttManager->mPlanes[RTT_DEPTH]);
 		    }   
 		}
@@ -695,16 +710,16 @@ namespace Hydrax
 		mHydrax->getGodRaysManager()->setVisible(false);
 		mHydrax->getMesh()->getEntity()->setRenderQueueGroup(Ogre::RENDER_QUEUE_1);
 
-        if (Ogre::Math::Abs(mHydrax->getPosition().y - mHydrax->getCamera()->getDerivedPosition().y) > mHydrax->getPlanesError())
+        if (mClipping)
 		{
 			if (mHydrax->_isCurrentFrameUnderwater())
 		    {
 				mRttManager->mPlanes[RTT_DEPTH]->normal = -mRttManager->mPlanes[RTT_DEPTH]->normal;
-                mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,+mHydrax->getPlanesError(),0);
+                mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,+mPlaneOffset,0);
 		    }
 		    else
 		    {
-			    mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,-mHydrax->getPlanesError(),0);
+			    mRttManager->mPlanes[RTT_DEPTH]->getParentNode()->translate(0,-mPlaneOffset,0);
 		    }   
 
             mHydrax->getCamera()->disableCustomNearClipPlane();
