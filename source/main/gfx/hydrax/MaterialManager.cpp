@@ -35,6 +35,7 @@ Contributors:
 
 #include <Hydrax.h>
 #include "../D3D11ShaderFix.h"
+#include "../CgToGlsl.h"
 
 #define _def_Water_Material_Name  "_Hydrax_Water_Material"
 #define _def_Water_Shader_VP_Name "_Hydrax_Water_VP"
@@ -255,6 +256,19 @@ namespace Hydrax
 		return true;
 	}
 
+	/// OpenGL / OpenGL 3+ without the Cg plugin (OGRE 14.6 dependencies): SM_CG programs are translated to
+	/// GLSL (see CgToGlsl.h). Returns the GLSL version to translate to, 0 if not applicable.
+	static int GetCgViaGlslVersion()
+	{
+		Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
+		if (!rs || Ogre::HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg"))
+			return 0;
+		const Ogre::String& name = rs->getName();
+		if (name.find("OpenGL") == Ogre::String::npos || name.find("ES") != Ogre::String::npos)
+			return 0;
+		return (name.find("3+") != Ogre::String::npos) ? 330 : 120;
+	}
+
 	bool MaterialManager::fillGpuProgramsToPass(Ogre::Pass* Pass,
 							                    const Ogre::String GpuProgramNames[2],
 						                        const ShaderMode& SM,
@@ -350,6 +364,41 @@ namespace Hydrax
 		else
 		{
 			GpuPType = Ogre::GPT_FRAGMENT_PROGRAM;
+		}
+
+		const int cgGlslVersion = (SM == SM_CG) ? GetCgViaGlslVersion() : 0;
+		if (cgGlslVersion)
+		{
+			// The Cg source (same as HLSL) is translated to GLSL; the entry point becomes main(),
+			// the sampler units (register(sN)) become `int` parameters.
+			const RoR::CgToGlsl::Result res = RoR::CgToGlsl::Translate(Data, EntryPoint, GPUP == GPUP_FRAGMENT, cgGlslVersion);
+			if (!res.ok)
+			{
+				HydraxLOG("Error in bool MaterialManager::createGpuProgram(): cannot translate " + Name + " to GLSL: " + res.error);
+				return false;
+			}
+
+			Ogre::HighLevelGpuProgramPtr GlslProgram =
+				Ogre::HighLevelGpuProgramManager::getSingleton().
+				      createProgram(Name,
+				                    Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
+				                    "glsl",
+				                    GpuPType);
+			GlslProgram->setSource(res.glsl);
+			GlslProgram->load();
+			if (GlslProgram->hasCompileError())
+			{
+				HydraxLOG("Error in bool MaterialManager::createGpuProgram(): " + Name + " (translated from Cg) does not compile:\n" + res.glsl);
+				return false;
+			}
+
+			Ogre::GpuProgramParametersSharedPtr DefaultParams = GlslProgram->getDefaultParameters();
+			DefaultParams->setIgnoreMissingParams(true); // samplers the compiler optimized away
+			for (const RoR::CgToGlsl::Sampler& s : res.samplers)
+			{
+				DefaultParams->setNamedConstant(s.name, s.unit);
+			}
+			return true;
 		}
 
 		Ogre::HighLevelGpuProgramPtr HLGpuProgram =
@@ -3207,9 +3256,18 @@ namespace Hydrax
         COutputPass->setInput(0, "OriginalScene");
 		COutputPass->setLastRenderQueue(0);
 
-        Ogre::CompositorManager::getSingleton().
-			addCompositor(mHydrax->getViewport(),_def_Underwater_Compositor_Name)->
-			    addListener(&mUnderwaterCompositorListener);
+        // addCompositor() returns nullptr when no technique of the compositor is supported, e.g. on Vulkan:
+        // the underwater material has no shader for it. Hydrax then runs without the underwater post effect.
+        Ogre::CompositorInstance* UnderwaterInstance = Ogre::CompositorManager::getSingleton().
+			addCompositor(mHydrax->getViewport(),_def_Underwater_Compositor_Name);
+		if (UnderwaterInstance == nullptr)
+		{
+			HydraxLOG("Underwater compositor not supported by the render system (no supported technique), the underwater effect is disabled.");
+			Ogre::CompositorManager::getSingleton().remove(_def_Underwater_Compositor_Name);
+			UnderwaterCompositor.reset(); // setCompositorEnable() ignores a missing compositor
+			return true;
+		}
+		UnderwaterInstance->addListener(&mUnderwaterCompositorListener);
 
 		return true;
 	}
@@ -3255,6 +3313,29 @@ namespace Hydrax
 				fp->setParameter("target", "ps_4_0");
 				fp->setParameter("entry_point", "main");
 				fp->load();
+			}
+			SCM_T0_Pass0->setVertexProgram(vpName);
+			SCM_T0_Pass0->setFragmentProgram(fpName);
+			SCM_T0_Pass0->getVertexProgramParameters()->setNamedAutoConstant("worldViewProj", Ogre::GpuProgramParameters::ACT_WORLDVIEWPROJ_MATRIX);
+			SCM_T0_Pass0->getFragmentProgramParameters()->setNamedConstant("colour", Color);
+		}
+		else if (GetCgViaGlslVersion() && !Ogre::Root::getSingleton().getRenderSystem()->getCapabilities()->hasCapability(Ogre::RSC_FIXED_FUNCTION))
+		{
+			// OpenGL 3+ has no fixed function pipeline either: the same shader pair in Cg, translated to GLSL.
+			const Ogre::String vpName = "_Hydrax_SimpleColor_Cg_VP";
+			const Ogre::String fpName = "_Hydrax_SimpleColor_Cg_FP";
+			if (!Ogre::HighLevelGpuProgramManager::getSingleton().getByName(vpName))
+			{
+				createGpuProgram(vpName, SM_CG, GPUP_VERTEX, "main_vp",
+					"void main_vp(float4 iPosition : POSITION, out float4 oPosition : POSITION, uniform float4x4 worldViewProj)\n"
+					"{\n"
+					"	oPosition = mul(worldViewProj, iPosition);\n"
+					"}\n");
+				createGpuProgram(fpName, SM_CG, GPUP_FRAGMENT, "main_fp",
+					"void main_fp(out float4 oColor : COLOR, uniform float4 colour)\n"
+					"{\n"
+					"	oColor = colour;\n"
+					"}\n");
 			}
 			SCM_T0_Pass0->setVertexProgram(vpName);
 			SCM_T0_Pass0->setFragmentProgram(fpName);
