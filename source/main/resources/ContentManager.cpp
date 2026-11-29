@@ -389,14 +389,17 @@ static bool IsCgViaHlslOnD3D9()
     return IsD3D9Active() && !Ogre::HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg");
 }
 
-/// OpenGL / OpenGL 3+ without the Cg plugin: Cg programs are translated to GLSL (see CgToGlsl.h).
-/// Returns the GLSL version to translate to, 0 if not applicable.
+/// OpenGL / OpenGL 3+ / Vulkan without the Cg plugin: Cg programs are translated to GLSL (see CgToGlsl.h),
+/// for Vulkan compiled by OGRE's "glslang" programs.
+/// Returns the GLSL version to translate to (RoR::CgToGlsl::VULKAN), 0 if not applicable.
 static int GetCgViaGlslVersion()
 {
     Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
     if (!rs || Ogre::HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg"))
         return 0;
     const Ogre::String& name = rs->getName();
+    if (name.find("Vulkan") != Ogre::String::npos)
+        return Ogre::HighLevelGpuProgramManager::getSingleton().isLanguageSupported("glslang") ? RoR::CgToGlsl::VULKAN : 0;
     if (name.find("OpenGL") == Ogre::String::npos || name.find("ES") != Ogre::String::npos)
         return 0;
     return (name.find("3+") != Ogre::String::npos) ? 330 : 120;
@@ -490,7 +493,8 @@ static void ConvertCgProgramsForGL(Ogre::ConcreteNodeList& nodes, const Ogre::St
             body->children.push_back(prop);
         }
 
-        if (!res.samplers.empty() && !defaultParams)
+        const bool vulkan = (glslVersion == RoR::CgToGlsl::VULKAN); // samplers have fixed bindings
+        if (!vulkan && !res.samplers.empty() && !defaultParams)
         {
             Ogre::ConcreteNodePtr dp = MakeScriptNode(body, "default_params", Ogre::CNT_WORD);
             dp->children.push_back(MakeScriptNode(dp.get(), "{", Ogre::CNT_LBRACE));
@@ -501,7 +505,7 @@ static void ConvertCgProgramsForGL(Ogre::ConcreteNodeList& nodes, const Ogre::St
         Ogre::ConcreteNode* dpBody = defaultParams ? FindScriptBody(defaultParams) : nullptr;
         for (const auto& sampler : res.samplers)
         {
-            if (!dpBody)
+            if (!dpBody || vulkan)
                 break;
             bool present = false;
             for (auto& param : dpBody->children)
@@ -514,8 +518,9 @@ static void ConvertCgProgramsForGL(Ogre::ConcreteNodeList& nodes, const Ogre::St
             param->children.push_back(MakeScriptNode(param.get(), std::to_string(sampler.unit), Ogre::CNT_WORD));
             dpBody->children.push_back(param);
         }
-        RoR::LogFormat("[RoR|GL] Cg program '%s' (%s, entry '%s') translated to GLSL %d, %d sampler(s)",
-            progName.c_str(), source.c_str(), entry.c_str(), glslVersion, (int)res.samplers.size());
+        RoR::LogFormat("[RoR|GL] Cg program '%s' (%s, entry '%s') translated to %s, %d sampler(s)",
+            progName.c_str(), source.c_str(), entry.c_str(),
+            vulkan ? "Vulkan GLSL" : ("GLSL " + std::to_string(glslVersion)).c_str(), (int)res.samplers.size());
     }
 }
 
@@ -797,7 +802,7 @@ bool ContentManager::handleEvent(ScriptCompiler *compiler, ScriptCompilerEvent *
         *static_cast<GpuProgram**>(retval) = prog.get(); // Script properties (entry_point, target...) are applied afterwards.
         return true;
     }
-    else if (evt->mType == CreateGpuProgramScriptCompilerEvent::eventType && GetCgViaGlslVersion())
+    else if (const int glslVersion = (evt->mType == CreateGpuProgramScriptCompilerEvent::eventType) ? GetCgViaGlslVersion() : 0)
     {
         // OpenGL without the Cg plugin: create the GLSL program translated in `preConversion()` under the Cg program's name.
         auto* progEvent = static_cast<CreateGpuProgramScriptCompilerEvent*>(evt);
@@ -806,7 +811,8 @@ bool ContentManager::handleEvent(ScriptCompiler *compiler, ScriptCompilerEvent *
             return false;
 
         HighLevelGpuProgramPtr prog = HighLevelGpuProgramManager::getSingleton().createProgram(
-            progEvent->mName, progEvent->mResourceGroup, "glsl", progEvent->mProgramType);
+            progEvent->mName, progEvent->mResourceGroup,
+            (glslVersion == RoR::CgToGlsl::VULKAN) ? "glslang" : "glsl", progEvent->mProgramType);
         if (prog) // Null if duplicate, see `resourceCollision()`
         {
             prog->setSource(found->second);
