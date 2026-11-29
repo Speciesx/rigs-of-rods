@@ -473,7 +473,17 @@ void TerrainGeometryManager::configureTerrainDefaults()
     terrainOptions->setLayerBlendMapSize   (m_spec->layer_blendmap_size);
     terrainOptions->setCompositeMapSize    (m_spec->composite_map_size);
     terrainOptions->setCompositeMapDistance(m_spec->composite_map_distance * lod_range); // gfx_lod_range
-    terrainOptions->setSkirtSize           (m_spec->skirt_size);
+    // Hydrax renders its refraction and depth maps with a clip plane slightly above the water: the terrain
+    // surface above it is cut away and the skirts below the cut (vertical walls, OTC default 30 m) become
+    // visible - long stretched streaks and dark patches in the water at the shore, depending on the camera
+    // angle (terrain LOD). Short skirts still hide the LOD cracks.
+    int skirt_size = m_spec->skirt_size;
+    const int HYDRAX_MAX_SKIRT_SIZE = 2;
+    if (App::gfx_water_mode->getEnum<GfxWaterMode>() == GfxWaterMode::HYDRAX && skirt_size > HYDRAX_MAX_SKIRT_SIZE)
+    {
+        skirt_size = HYDRAX_MAX_SKIRT_SIZE;
+    }
+    terrainOptions->setSkirtSize           (skirt_size);
     terrainOptions->setLightMapSize        (m_spec->lightmap_size);
 
     if (custom_mat.empty())
