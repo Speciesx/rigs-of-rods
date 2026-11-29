@@ -1,6 +1,50 @@
 // Heat haze (gfx_heathaze): particle and fullscreen copy materials for the 'RoR/HeatHaze' compositor.
 
-// ---- Programs: HLSL for D3D9/D3D11, GLSL for GL3+ ----
+// ---- Programs: unified (OgreUnifiedShader.h) for D3D9/D3D11, GL3+ and Vulkan;
+//      the older HLSL/GLSL programs are fallbacks ----
+
+vertex_program RoR/HeatHaze/Particle_VS_UNI glsl hlsl glslang
+{
+    source heathaze_particle_vp.glsl
+    target vs_3_0 vs_4_0
+    default_params
+    {
+        param_named_auto worldViewProj worldviewproj_matrix
+    }
+}
+
+fragment_program RoR/HeatHaze/Particle_PS_UNI glsl hlsl glslang
+{
+    source heathaze_particle_fp.glsl
+    target ps_3_0 ps_4_0
+    default_params
+    {
+        param_named sceneMap int 0
+        param_named noiseMap int 1
+        param_named_auto time time_0_x 100
+        param_named strength float 0.02
+    }
+}
+
+vertex_program RoR/HeatHaze/Copy_VS_UNI glsl hlsl glslang
+{
+    source heathaze_quad_vp.glsl
+    target vs_3_0 vs_4_0
+    default_params
+    {
+        param_named_auto worldViewProj worldviewproj_matrix
+    }
+}
+
+fragment_program RoR/HeatHaze/Copy_PS_UNI glsl hlsl glslang
+{
+    source heathaze_quad_fp.glsl
+    target ps_3_0 ps_4_0
+    default_params
+    {
+        param_named srcMap int 0
+    }
+}
 
 vertex_program RoR/HeatHaze/Particle_VS_HLSL hlsl
 {
@@ -84,24 +128,28 @@ fragment_program RoR/HeatHaze/Copy_PS_GLSL glsl
 
 vertex_program RoR/HeatHaze/Particle_VS unified
 {
+    delegate RoR/HeatHaze/Particle_VS_UNI
     delegate RoR/HeatHaze/Particle_VS_GLSL
     delegate RoR/HeatHaze/Particle_VS_HLSL
 }
 
 fragment_program RoR/HeatHaze/Particle_PS unified
 {
+    delegate RoR/HeatHaze/Particle_PS_UNI
     delegate RoR/HeatHaze/Particle_PS_GLSL
     delegate RoR/HeatHaze/Particle_PS_HLSL
 }
 
 vertex_program RoR/HeatHaze/Copy_VS unified
 {
+    delegate RoR/HeatHaze/Copy_VS_UNI
     delegate RoR/HeatHaze/Copy_VS_GLSL
     delegate RoR/HeatHaze/Copy_VS_HLSL
 }
 
 fragment_program RoR/HeatHaze/Copy_PS unified
 {
+    delegate RoR/HeatHaze/Copy_PS_UNI
     delegate RoR/HeatHaze/Copy_PS_GLSL
     delegate RoR/HeatHaze/Copy_PS_HLSL
 }
