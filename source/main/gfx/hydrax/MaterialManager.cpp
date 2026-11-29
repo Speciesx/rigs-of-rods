@@ -256,6 +256,21 @@ namespace Hydrax
 		return true;
 	}
 
+	/// OpenGL samples the reflection/refraction render textures upside down when the camera is underwater:
+	/// the shaders have to flip the projected texcoords. Hydrax did this with `#if OGRE_PLATFORM != WIN32`,
+	/// which missed OpenGL on Windows - it depends on the render system, not the platform.
+	static Ogre::String UnderwaterProjectionFlip()
+	{
+		Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
+		if (!rs || rs->getName().find("OpenGL") == Ogre::String::npos)
+			return Ogre::String();
+		return Ogre::String(
+			"if(uEyePosition.y < 0.0)\n"
+			"{\n"
+			"ProjectionCoord.y = 1.0 - ProjectionCoord.y;\n"
+			"}\n");
+	}
+
 	/// OpenGL / OpenGL 3+ without the Cg plugin (OGRE 14.6 dependencies): SM_CG programs are translated to
 	/// GLSL (see CgToGlsl.h). Returns the GLSL version to translate to, 0 if not applicable.
 	static int GetCgViaGlslVersion()
@@ -883,13 +898,7 @@ namespace Hydrax
 								// Decrease the transparency and saturate
 								"fresnel-=uGlobalTransparency;\n" +
                                 "fresnel=saturate(fresnel);\n" +
-                                #if OGRE_PLATFORM != OGRE_PLATFORM_WIN32
-                                    // Reversing projection if underwater
-                                    "if(uEyePosition.y < 0.0)\n" +
-                                    "{\n" +
-                                        "ProjectionCoord.y = 1.0 - ProjectionCoord.y;\n" +
-                                    "}\n" +
-                                #endif
+                                    UnderwaterProjectionFlip() + // OpenGL: reversing projection if underwater
 								// Get the reflection/refraction pixels. Make sure to disturb the texcoords by pixelnormal
 								"float3 reflection=tex2D(uReflectionMap,ProjectionCoord.xy+pixelNormalModified);\n" +
 								"float3 refraction=tex2D(uRefractionMap,ProjectionCoord.xy-pixelNormalModified);\n";
@@ -2417,13 +2426,7 @@ namespace Hydrax
 								"fresnel-=uGlobalTransparency;\n" +
                                 "fresnel=saturate(fresnel);\n" +
                                 "float3 reflection;\n" +
-                                #if OGRE_PLATFORM != OGRE_PLATFORM_WIN32
-                                    // Reversing projection if underwater
-                                    "if(uEyePosition.y < 0.0)\n" +
-                                    "{\n" +
-                                        "ProjectionCoord.y = 1.0 - ProjectionCoord.y;\n" +
-                                    "}\n" +
-                                #endif
+                                    UnderwaterProjectionFlip() + // OpenGL: reversing projection if underwater
 								// Get the reflection/refraction pixels. Make sure to disturb the texcoords by pixelnormal
 								"float3 refraction=tex2D(uRefractionMap,ProjectionCoord.xy-pixelNormalModified).xyz;\n";
                                 if (cUReflections)
@@ -2661,13 +2664,7 @@ namespace Hydrax
                                 "fresnel =  clamp(fresnel, 0.0, 1.0);\n" +
 								// Get the reflection/refraction pixels. Make sure to disturb the texcoords by pixelnormal
 								"vec3 reflection;\n" +
-                                #if OGRE_PLATFORM != OGRE_PLATFORM_WIN32
-                                    // Reversing projection if underwater
-                                    "if(uEyePosition.y < 0.0)\n" +
-                                    "{\n" +
-                                        "ProjectionCoord.y = 1.0 - ProjectionCoord.y;\n" +
-                                    "}\n" +
-                                #endif
+                                    UnderwaterProjectionFlip() + // OpenGL: reversing projection if underwater
 								"vec3 refraction=texture2D(uRefractionMap,ProjectionCoord.xy-pixelNormalModified).xyz;\n";
                                 if (cUReflections)
                                 {
