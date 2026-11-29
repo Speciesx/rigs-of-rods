@@ -785,6 +785,12 @@ private:
         if (!IsSamplerType(type))
         {
             m_uniformBlock += "    " + type + " " + name + arr + ";\n";
+            // std140 packs a following float into the 4th component of a vec3 (and a vec2 behind a vec2),
+            // OGRE writes 4 components for vector auto constants (camera_position...): pad to 16 bytes.
+            if (arr.empty() && Components(type) == 3)
+                m_uniformBlock += "    float cg_pad" + std::to_string(m_padCount++) + ";\n";
+            else if (arr.empty() && Components(type) == 2)
+                m_uniformBlock += "    vec2 cg_pad" + std::to_string(m_padCount++) + ";\n";
             return std::string();
         }
         auto it = m_units.find(name);
@@ -1456,6 +1462,7 @@ void sincos(vec4 x, out vec4 s, out vec4 c) { s = sin(x); c = cos(x); }
     int m_version;
     bool m_vulkan;
     std::string m_uniformBlock;          // Vulkan: members of `OgreUniforms`
+    int m_padCount = 0;
     std::map<std::string, int> m_units;  // Vulkan: sampler -> unit
     std::vector<Item> m_items;
     std::vector<Struct> m_structs;
