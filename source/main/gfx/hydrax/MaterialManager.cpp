@@ -262,10 +262,13 @@ namespace Hydrax
 	/// OpenGL samples the reflection/refraction render textures upside down when the camera is underwater:
 	/// the shaders have to flip the projected texcoords. Hydrax did this with `#if OGRE_PLATFORM != WIN32`,
 	/// which missed OpenGL on Windows - it depends on the render system, not the platform.
+	///
+	/// Vulkan renders into textures the same way (RenderTarget::requiresTextureFlipping()) and cannot bind
+	/// the 2D fresnel map to a 1D sampler either: it takes the OpenGL variants too.
 	static bool IsOpenGL()
 	{
 		Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
-		return rs && rs->getName().find("OpenGL") != Ogre::String::npos;
+		return rs && (rs->getName().find("OpenGL") != Ogre::String::npos || rs->getName().find("Vulkan") != Ogre::String::npos);
 	}
 
 	static Ogre::String UnderwaterProjectionFlip()
@@ -280,13 +283,16 @@ namespace Hydrax
 	}
 
 	/// OpenGL / OpenGL 3+ without the Cg plugin (OGRE 14.6 dependencies): SM_CG programs are translated to
-	/// GLSL (see CgToGlsl.h). Returns the GLSL version to translate to, 0 if not applicable.
+	/// GLSL (see CgToGlsl.h), for Vulkan to GLSL compiled by OGRE's "glslang" programs.
+	/// Returns the GLSL version to translate to (RoR::CgToGlsl::VULKAN), 0 if not applicable.
 	static int GetCgViaGlslVersion()
 	{
 		Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
 		if (!rs || Ogre::HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg"))
 			return 0;
 		const Ogre::String& name = rs->getName();
+		if (name.find("Vulkan") != Ogre::String::npos)
+			return Ogre::HighLevelGpuProgramManager::getSingleton().isLanguageSupported("glslang") ? RoR::CgToGlsl::VULKAN : 0;
 		if (name.find("OpenGL") == Ogre::String::npos || name.find("ES") != Ogre::String::npos)
 			return 0;
 		return (name.find("3+") != Ogre::String::npos) ? 330 : 120;
@@ -405,7 +411,7 @@ namespace Hydrax
 				Ogre::HighLevelGpuProgramManager::getSingleton().
 				      createProgram(Name,
 				                    Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
-				                    "glsl",
+				                    (cgGlslVersion == RoR::CgToGlsl::VULKAN) ? "glslang" : "glsl",
 				                    GpuPType);
 			GlslProgram->setSource(res.glsl);
 			GlslProgram->load();
@@ -414,6 +420,9 @@ namespace Hydrax
 				HydraxLOG("Error in bool MaterialManager::createGpuProgram(): " + Name + " (translated from Cg) does not compile:\n" + res.glsl);
 				return false;
 			}
+
+			if (cgGlslVersion == RoR::CgToGlsl::VULKAN)
+				return true; // samplers have fixed bindings
 
 			Ogre::GpuProgramParametersSharedPtr DefaultParams = GlslProgram->getDefaultParameters();
 			DefaultParams->setIgnoreMissingParams(true); // samplers the compiler optimized away

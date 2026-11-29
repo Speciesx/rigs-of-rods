@@ -117,11 +117,12 @@ void HydraxWater::InitHydrax()
     {
         mHydrax->setShaderMode(static_cast<Hydrax::MaterialManager::ShaderMode>(0));
     }
-    else if (rsName.find("OpenGL 3+") != String::npos && !HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg"))
+    else if ((rsName.find("OpenGL 3+") != String::npos || rsName.find("Vulkan") != String::npos)
+             && !HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg"))
     {
-        // OpenGL 3+ (core profile): Hydrax' GLSL shaders use the fixed function state (ftransform(),
+        // OpenGL 3+ (core profile) / Vulkan: Hydrax' GLSL shaders use the fixed function state (ftransform(),
         // gl_ModelViewProjectionMatrix, gl_MultiTexCoord0) which does not exist there. Use the Cg shaders
-        // (same as HLSL) instead, they are translated to GLSL 330 (see Hydrax::MaterialManager::createGpuProgram()).
+        // (same as HLSL) instead, they are translated to GLSL 330 / Vulkan GLSL (see Hydrax::MaterialManager::createGpuProgram()).
         mHydrax->setShaderMode(static_cast<Hydrax::MaterialManager::ShaderMode>(1));
     }
     else
