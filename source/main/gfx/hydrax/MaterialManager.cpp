@@ -271,15 +271,18 @@ namespace Hydrax
 		return rs && (rs->getName().find("OpenGL") != Ogre::String::npos || rs->getName().find("Vulkan") != Ogre::String::npos);
 	}
 
+	/// Vulkan samples the reflection/refraction render textures the other way round than OpenGL:
+	/// upside down when the camera is above the water.
 	static Ogre::String UnderwaterProjectionFlip()
 	{
 		if (!IsOpenGL())
 			return Ogre::String();
-		return Ogre::String(
-			"if(uEyePosition.y < 0.0)\n"
+		Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
+		const bool vulkan = rs->getName().find("Vulkan") != Ogre::String::npos;
+		return Ogre::String(vulkan ? "if(uEyePosition.y >= 0.0)\n" : "if(uEyePosition.y < 0.0)\n") +
 			"{\n"
 			"ProjectionCoord.y = 1.0 - ProjectionCoord.y;\n"
-			"}\n");
+			"}\n";
 	}
 
 	/// OpenGL / OpenGL 3+ without the Cg plugin (OGRE 14.6 dependencies): SM_CG programs are translated to
