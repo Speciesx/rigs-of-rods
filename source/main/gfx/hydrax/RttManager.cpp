@@ -141,6 +141,13 @@ namespace Hydrax
 					RT->removeAllListeners();
 					RT->removeAllViewports();
 				}
+				// Free the GPU texture and its render target now, while its name is still unique. A material
+				// (e.g. the underwater one) can still hold the texture: removed from the TextureManager it lives on,
+				// and initialize() creates a new texture with the same name. The render system keeps render targets
+				// by name - the new one was not registered (duplicate name), and when the material released the old
+				// texture later, destroyRenderTarget(name) detached the wrong one. Crash after diving in and out a
+				// few times quickly (all render systems; seen in D3D9RenderSystem::detachRenderTargetImpl()).
+				Tex->unload();
 			}
 			else
 			{

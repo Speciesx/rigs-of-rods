@@ -33,6 +33,8 @@
 
 #include "Perlin.h"
 
+#include <OgreHighLevelGpuProgramManager.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -110,9 +112,17 @@ void HydraxWater::InitHydrax()
     }
 
     // Choose shader language based on renderer (HLSL=0, CG=1, GLSL=2)
-    if (Root::getSingleton().getRenderSystem()->getName() == "Direct3D9 Rendering Subsystem" || Root::getSingleton().getRenderSystem()->getName() == "Direct3D11 Rendering Subsystem")
+    const String& rsName = Root::getSingleton().getRenderSystem()->getName();
+    if (rsName == "Direct3D9 Rendering Subsystem" || rsName == "Direct3D11 Rendering Subsystem")
     {
         mHydrax->setShaderMode(static_cast<Hydrax::MaterialManager::ShaderMode>(0));
+    }
+    else if (rsName.find("OpenGL 3+") != String::npos && !HighLevelGpuProgramManager::getSingleton().isLanguageSupported("cg"))
+    {
+        // OpenGL 3+ (core profile): Hydrax' GLSL shaders use the fixed function state (ftransform(),
+        // gl_ModelViewProjectionMatrix, gl_MultiTexCoord0) which does not exist there. Use the Cg shaders
+        // (same as HLSL) instead, they are translated to GLSL 330 (see Hydrax::MaterialManager::createGpuProgram()).
+        mHydrax->setShaderMode(static_cast<Hydrax::MaterialManager::ShaderMode>(1));
     }
     else
     {
