@@ -256,13 +256,21 @@ namespace Hydrax
 		return true;
 	}
 
+	/// Hydrax chose some shader details with `#if OGRE_PLATFORM == WIN32` (D3D) / `!= WIN32` (OpenGL). They depend
+	/// on the render system, not the platform: OpenGL on Windows got the D3D variants.
+	///
 	/// OpenGL samples the reflection/refraction render textures upside down when the camera is underwater:
 	/// the shaders have to flip the projected texcoords. Hydrax did this with `#if OGRE_PLATFORM != WIN32`,
 	/// which missed OpenGL on Windows - it depends on the render system, not the platform.
-	static Ogre::String UnderwaterProjectionFlip()
+	static bool IsOpenGL()
 	{
 		Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
-		if (!rs || rs->getName().find("OpenGL") == Ogre::String::npos)
+		return rs && rs->getName().find("OpenGL") != Ogre::String::npos;
+	}
+
+	static Ogre::String UnderwaterProjectionFlip()
+	{
+		if (!IsOpenGL())
 			return Ogre::String();
 		return Ogre::String(
 			"if(uEyePosition.y < 0.0)\n"
@@ -822,11 +830,7 @@ namespace Hydrax
 						}
 
 						FragmentProgramData +=
-                                #if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                    "uniform sampler1D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")";
-								#else
-                                    "uniform sampler2D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")";
-                                #endif
+                                (IsOpenGL() ? Ogre::String("uniform sampler2D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")") : Ogre::String("uniform sampler1D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")")); // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
 						TexNum++;
 
 						if (cFoam)
@@ -887,11 +891,7 @@ namespace Hydrax
 						FragmentProgramData +=
 							Ogre::String(
 								"dotProduct=saturate(dotProduct);\n") +
-								#if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                    "float fresnel = tex1D(uFresnelMap,dotProduct);\n" +
-                                #else
-                                    "float fresnel = tex2D(uFresnelMap,float2(dotProduct,dotProduct));\n" +
-                                #endif
+								(IsOpenGL() ? Ogre::String("float fresnel = tex2D(uFresnelMap,float2(dotProduct,dotProduct));\n") : Ogre::String("float fresnel = tex1D(uFresnelMap,dotProduct);\n")) + // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
 								// Add additional reflection and saturate
 								"fresnel+=additionalReflection;\n" +
 								"fresnel=saturate(fresnel);\n" +
@@ -1013,11 +1013,7 @@ namespace Hydrax
                             }
 
                             FragmentProgramData +=
-                            #if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                "uniform sampler1D uFresnelMap;\n";
-                            #else
-                                "uniform sampler2D uFresnelMap;\n";
-                            #endif
+                            (IsOpenGL() ? Ogre::String("uniform sampler2D uFresnelMap;\n") : Ogre::String("uniform sampler1D uFresnelMap;\n")); // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
                             TexNum++;
 
                             if (cFoam)
@@ -1103,11 +1099,7 @@ namespace Hydrax
                                 }
                                 FragmentProgramData += Ogre::String(
 								"dotProduct=clamp(dotProduct, 0.0, 1.0);\n") +
-                                #if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                    "float fresnel = texture1D(uFresnelMap,dotProduct).x;\n" +
-                                #else
-                                    "float fresnel = texture2D(uFresnelMap,vec2(dotProduct,dotProduct)).x;\n" +
-                                #endif
+                                (IsOpenGL() ? Ogre::String("float fresnel = texture2D(uFresnelMap,vec2(dotProduct,dotProduct)).x;\n") : Ogre::String("float fresnel = texture1D(uFresnelMap,dotProduct).x;\n")) + // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
 								// Add additional reflection and saturate
 								"fresnel +=additionalReflection;\n" +
 								"fresnel = clamp(fresnel, 0.0, 1.0);\n" +
@@ -2347,11 +2339,7 @@ namespace Hydrax
                                 }
 
                                 FragmentProgramData +=
-                                #if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                    "uniform sampler1D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")";
-                                #else
-                                    "uniform sampler2D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")";
-                                #endif
+                                (IsOpenGL() ? Ogre::String("uniform sampler2D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")") : Ogre::String("uniform sampler1D    uFresnelMap      : register(s" + Ogre::StringConverter::toString(TexNum) + ")")); // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
                                 TexNum++;
 
                                 /* Foam is not visible underwater
@@ -2414,11 +2402,7 @@ namespace Hydrax
                                 }
                                 FragmentProgramData += Ogre::String(
 								"dotProduct=saturate(dotProduct);\n") +
-								#if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                    "float fresnel = tex1D(uFresnelMap,dotProduct);\n" +
-                                #else
-                                    "float fresnel = tex2D(uFresnelMap,float2(dotProduct,dotProduct));\n" +
-                                #endif
+								(IsOpenGL() ? Ogre::String("float fresnel = tex2D(uFresnelMap,float2(dotProduct,dotProduct));\n") : Ogre::String("float fresnel = tex1D(uFresnelMap,dotProduct);\n")) + // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
 								// Add additional reflection and saturate
 								"fresnel+=additionalReflection;\n" +
 								"fresnel=saturate(fresnel);\n" +
@@ -2553,11 +2537,7 @@ namespace Hydrax
                             }
 
                             FragmentProgramData +=
-                            #if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                "uniform sampler1D uFresnelMap;\n";
-                            #else
-                                "uniform sampler2D uFresnelMap;\n";
-                            #endif
+                            (IsOpenGL() ? Ogre::String("uniform sampler2D uFresnelMap;\n") : Ogre::String("uniform sampler1D uFresnelMap;\n")); // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
                             TexNum++;
 
                             /* Foam is not visible underwater
@@ -2651,11 +2631,7 @@ namespace Hydrax
                                 }
                                 FragmentProgramData += Ogre::String(
 								"dotProduct=clamp(dotProduct, 0.0, 1.0);\n") +
-                                #if OGRE_PLATFORM == OGRE_PLATFORM_WIN32
-                                    "float fresnel = texture1D(uFresnelMap,dotProduct).x;\n" +
-                                #else
-                                    "float fresnel = texture2D(uFresnelMap,vec2(dotProduct,dotProduct)).x;\n" +
-                                #endif
+                                (IsOpenGL() ? Ogre::String("float fresnel = texture2D(uFresnelMap,vec2(dotProduct,dotProduct)).x;\n") : Ogre::String("float fresnel = texture1D(uFresnelMap,dotProduct).x;\n")) + // OpenGL: 2D fresnel map (Fresnel.bmp is a 2D texture)
 								// Add additional reflection and saturate
 								"fresnel +=additionalReflection;\n" +
 								"fresnel = clamp(fresnel, 0.0, 1.0);\n" +
