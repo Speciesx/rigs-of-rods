@@ -708,7 +708,42 @@ private:
 
         Toks body(m_t.begin() + f.bodyBegin, m_t.begin() + f.bodyEnd + 1);
         body = AddConversions(body, syms, GlslType(f.ret));
-        return out + "\n" + Emit(body, 0, body.size()) + "\n";
+        std::string code = Emit(body, 0, body.size());
+        if (isEntry)
+        {
+            // Cg lets the entry function modify its uniform parameters like locals (`uCorner01 *= uv.x;`),
+            // GLSL uniforms are read-only: shadow them with a local copy (the initializer still sees the uniform)
+            std::string shadows;
+            for (const Var& p : f.params)
+                if (IsEntryUniform(p) && p.arr.empty() && IsWritten(f, p.name))
+                    shadows += "\n    " + GlslType(p.type) + " " + Rename(p.name) + " = " + Rename(p.name) + ";";
+            const size_t brace = code.find('{');
+            if (!shadows.empty() && brace != std::string::npos)
+                code.insert(brace + 1, shadows);
+        }
+        return out + "\n" + code + "\n";
+    }
+
+    /// True if `name` is assigned in the body of `f` (`name = `, `name.xy += `, `name[i] *= `, `++name`...).
+    bool IsWritten(const Func& f, const std::string& name) const
+    {
+        static const std::set<std::string> assignOps = { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+        for (size_t i = f.bodyBegin; i < f.bodyEnd; ++i)
+        {
+            if (!IsIdent(m_t, i) || m_t[i].text != name) continue;
+            if (i > 0 && Is(m_t, i - 1, ".")) continue; // member of something else
+            if (i > 0 && (Is(m_t, i - 1, "++") || Is(m_t, i - 1, "--"))) return true;
+            size_t j = i + 1;
+            while (j < f.bodyEnd)
+            {
+                if (Is(m_t, j, ".") && IsIdent(m_t, j + 1)) { j += 2; continue; }
+                if (Is(m_t, j, "[")) { j = Match(m_t, j) + 1; continue; }
+                break;
+            }
+            if (j < f.bodyEnd && m_t[j].type == T_PUNCT && (assignOps.count(m_t[j].text) || m_t[j].text == "++" || m_t[j].text == "--"))
+                return true;
+        }
+        return false;
     }
 
     std::string EmitEntryUniforms()
@@ -1201,7 +1236,6 @@ private:
         const std::string tp = v130 ? "textureProj" : "texture2DProj";
         p += R"(
 #define saturate(x) clamp((x), 0.0, 1.0)
-#define lerp mix
 #define frac fract
 #define rsqrt inversesqrt
 #define atan2 atan
@@ -1264,6 +1298,26 @@ void sincos(vec2 x, out vec2 s, out vec2 c) { s = sin(x); c = cos(x); }
 void sincos(vec3 x, out vec3 s, out vec3 c) { s = sin(x); c = cos(x); }
 void sincos(vec4 x, out vec4 s, out vec4 c) { s = sin(x); c = cos(x); }
 )";
+        // lerp(): Cg promotes scalars and truncates the longer vector (lerp(float3, float4, t) is a float3),
+        // GLSL mix() wants equal types
+        for (int a = 1; a <= 4; ++a)
+        {
+            for (int b = 1; b <= 4; ++b)
+            {
+                const int n = (a == 1) ? b : (b == 1) ? a : std::min(a, b);
+                auto type = [](int c) { return (c == 1) ? std::string("float") : "vec" + std::to_string(c); };
+                auto conv = [&](const char* v, int c) {
+                    if (c == n) return std::string(v);
+                    if (c == 1) return type(n) + "(" + v + ")";
+                    return std::string(v) + "." + std::string("xyzw").substr(0, n);
+                };
+                for (int c = 1; c <= 4; ++c)
+                {
+                    if (c != 1 && c < n) continue; // not valid Cg either
+                    p += type(n) + " lerp(" + type(a) + " a, " + type(b) + " b, " + type(c) + " t) { return mix(" + conv("a", a) + ", " + conv("b", b) + ", " + conv("t", c) + "); }\n";
+                }
+            }
+        }
         // dot() of vectors with different sizes: Cg truncates the longer one
         for (int a = 1; a <= 4; ++a)
         {
