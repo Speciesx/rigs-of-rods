@@ -55,13 +55,16 @@ inline bool CanGenerateShaders()
 }
 
 /// Render systems whose default shadow caster ignores the alpha test of PagedGeometry foliage (solid leaf quads).
+/// OpenGL 3+ and Vulkan get their alpha tested casters from RTSSManager::SetupShadowCaster() (RTSS shaded) - the
+/// legacy GLSL 1.20 caster below does not compile in the core profile.
 inline bool NeedsAlphaShadowCaster()
 {
     Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
     if (!rs)
         return false;
     const Ogre::String& n = rs->getName();
-    return n.find("Direct3D11") != Ogre::String::npos || n.find("OpenGL") != Ogre::String::npos;
+    return n.find("Direct3D11") != Ogre::String::npos
+        || (n.find("OpenGL") != Ogre::String::npos && n.find("3+") == Ogre::String::npos);
 }
 
 inline const char* VsTarget() { return IsActive() ? "vs_4_0" : "vs_1_1"; }
@@ -311,6 +314,64 @@ inline void ApplyAlphaShadowCaster(Ogre::Technique* tech)
     {
         LogManager::getSingleton().logMessage("[RoR|D3D11] alpha shadow caster failed: " + e.getFullDescription());
     }
+}
+
+/// OpenGL 3+ / Vulkan: language of the unified PagedGeometry shaders (resources/paged/*.glsl, OgreUnifiedShader.h),
+/// "" if not applicable (D3D9/D3D11 keep the generated HLSL, see CanGenerateShaders()).
+inline Ogre::String UnifiedShaderLanguage()
+{
+    Ogre::RenderSystem* rs = Ogre::Root::getSingleton().getRenderSystem();
+    if (!rs)
+        return Ogre::String();
+    Ogre::HighLevelGpuProgramManager& mgr = Ogre::HighLevelGpuProgramManager::getSingleton();
+    const Ogre::String& name = rs->getName();
+    if (name.find("Vulkan") != Ogre::String::npos)
+        return mgr.isLanguageSupported("glslang") ? "glslang" : "";
+    if (name.find("OpenGL 3+") != Ogre::String::npos)
+        return mgr.isLanguageSupported("glsl") ? "glsl" : "";
+    return Ogre::String();
+}
+
+/// Creates (once) a program from a unified shader file of resources/paged with the given preprocessor defines.
+/// Returns null if it does not compile.
+inline Ogre::HighLevelGpuProgramPtr GetUnifiedProgram(const Ogre::String& name, const Ogre::String& file,
+    const Ogre::String& defines, Ogre::GpuProgramType type)
+{
+    using namespace Ogre;
+    HighLevelGpuProgramManager& mgr = HighLevelGpuProgramManager::getSingleton();
+    HighLevelGpuProgramPtr prog = static_pointer_cast<HighLevelGpuProgram>(mgr.getByName(name, RGN_AUTODETECT));
+    if (!prog)
+    {
+        const String& group = ResourceGroupManager::getSingleton().findGroupContainingResource(file);
+        prog = mgr.createProgram(name, group, UnifiedShaderLanguage(), type);
+        prog->setSourceFile(file);
+        prog->setParameter("preprocessor_defines", defines);
+        prog->load();
+    }
+    if (prog->hasCompileError() || !prog->isSupported())
+        return HighLevelGpuProgramPtr();
+    return prog;
+}
+
+/// OpenGL 3+ / Vulkan: the unified pixel shader (texture * vertex colour, alpha test, fog) for a PagedGeometry pass.
+/// `defines`: ALPHA_TEST, TEX_ALPHA_TEST, DITHER (see Default_fp.glsl); USE_FOG is added if the scene has fog.
+inline bool ApplyUnifiedFragmentProgram(Ogre::Pass* pass, Ogre::SceneManager* sceneMgr, Ogre::String defines)
+{
+    using namespace Ogre;
+    const bool fog = sceneMgr && sceneMgr->getFogMode() != FOG_NONE;
+    if (fog)
+        defines += "USE_FOG,";
+    HighLevelGpuProgramPtr fp = GetUnifiedProgram("Paged_Unified_fp_" + defines, "Default_fp.glsl", defines, GPT_FRAGMENT_PROGRAM);
+    if (!fp)
+        return false;
+    pass->setFragmentProgram(fp->getName());
+    if (fog)
+    {
+        GpuProgramParametersSharedPtr params = pass->getFragmentProgramParameters();
+        params->setNamedAutoConstant("fogColour", GpuProgramParameters::ACT_FOG_COLOUR);
+        params->setNamedAutoConstant("fogParams", GpuProgramParameters::ACT_FOG_PARAMS);
+    }
+    return true;
 }
 
 } // namespace PagedD3D11

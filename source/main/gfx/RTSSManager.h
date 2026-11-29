@@ -28,6 +28,7 @@
 #include <OgreShadowCameraSetupPSSM.h>
 #include <OgreScriptCompiler.h>
 #include <Terrain/OgreTerrainMaterialGeneratorA.h>
+#include <RTShaderSystem/OgreShaderSubRenderState.h>
 
 #include "Application.h"
 #include "Application.h"
@@ -36,6 +37,16 @@ namespace RoR {
 
 /// @addtogroup Gfx
 /// @{
+
+/// PSSM with stable cascades: every cascade covers a fixed-size area (bounding sphere of its frustum slice) and is
+/// snapped to whole shadow texels, so shadow edges don't crawl or shimmer when the camera moves or turns. Each cascade
+/// also culls its casters with its own projection. Based on the Ogre 14 port by Zentro (ogre_14_RTSS_2026).
+class StableCSMShadowCameraSetup: public Ogre::PSSMShadowCameraSetup
+{
+public:
+    void getShadowCamera(const Ogre::SceneManager* sm, const Ogre::Camera* cam, const Ogre::Viewport* vp,
+                         const Ogre::Light* light, Ogre::Camera* texCam, size_t iteration) const override;
+};
 
 class RTSSManager
 {
@@ -47,7 +58,29 @@ public:
     void SetupRTSS();
 
     void EnableRTSS(const Ogre::MaterialPtr& mat);
-    Ogre::PSSMShadowCameraSetup* pssmSetup;
+
+    /// Shadow caster rules (see InstallShadowCasterRules()):
+    /// * invisible materials (no colour write) and see-through ones (blended without depth write and alpha test,
+    ///   e.g. headlight beam cones) cast no shadow;
+    /// * alpha tested materials (leaves, fences) get an own caster - texture + alpha test, shaded by the RTSS on
+    ///   every render system - so their shadows keep the cut-out shapes instead of solid quads.
+    /// @return True if the material was changed.
+    static bool SetupShadowCaster(Ogre::Material& mat);
+
+    /// Applies SetupShadowCaster() to all materials now and to every resource group parsed later (terrains,
+    /// vehicles, mods). Installed once.
+    static void InstallShadowCasterRules();
+
+    /// Depth bias of the shadow casters (constant, slope scaled): without it 16-bit shadow depth (PF_DEPTH16) on large
+    /// gently curved surfaces shadows itself in stripes ("acne"). Negative: OGRE's positive bias pulls depth towards
+    /// the (shadow) camera.
+    static constexpr float CASTER_DEPTH_BIAS = -3.f;
+    static constexpr float CASTER_SLOPE_SCALE_BIAS = -6.f;
+
+    Ogre::PSSMShadowCameraSetup* pssmSetup = nullptr;
+
+private:
+    Ogre::RTShader::SubRenderState* m_shadow_srs = nullptr; //!< PSSM receiver stage in the RTSS scheme's render state
 };
 
 /// @} // addtogroup Gfx
