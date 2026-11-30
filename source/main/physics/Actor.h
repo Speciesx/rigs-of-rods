@@ -727,6 +727,7 @@ private:
     float             m_fusealge_width = 0.f;        //!< Physics attr; defined in truckfile
     double            m_odometer_total = 0.0;        //!< Sim state; driven distance [m]. Double: in a float the tiny per-step increments get lost after a few hundred km
     double            m_odometer_user = 0.0;         //!< Sim state; trip meter [m]
+    double            m_odometer_stored = 0.0;       //!< Part of `m_odometer_total` already added to 'odometers.json' (see ActorManager)
     int               m_num_command_beams = 0;     //!< TODO: Remove! Spawner context only; likely unused feature
 
     Skidmark*         m_skid_trails[MAX_WHEELS*2] = {};
