@@ -41,6 +41,7 @@
 #include "VehicleAI.h"
 
 #include <Ogre.h>
+#include <atomic>
 
 namespace RoR {
 
@@ -320,7 +321,7 @@ public:
     float             getTyrePressurePsi();                //!< [psi]; -1 = no adjustable tyre pressure.
     double            getOdometerTotal() const { return m_odometer_total; } //!< Mileage of the vehicle [m], kept across sessions (vehicles on wheels)
     double            getOdometerUser() const { return m_odometer_user; }   //!< Trip meter [m]
-    void              resetOdometerUser() { m_odometer_user = 0.0; }        //!< Trip meter to 0
+    void              resetOdometerUser() { m_odometer_reset_request = true; } //!< Trip meter to 0 (done by the physics thread, which adds to it)
     //! @}
 
     /// @name Organizational
@@ -731,6 +732,7 @@ private:
     double            m_odometer_total = 0.0;        //!< Sim state; driven distance [m]. Double: in a float the tiny per-step increments get lost after a few hundred km
     double            m_odometer_user = 0.0;         //!< Sim state; trip meter [m]
     double            m_odometer_stored = 0.0;       //!< Part of `m_odometer_total` already added to 'odometers.json' (see ActorManager)
+    std::atomic<bool> m_odometer_reset_request{false}; //!< Set by scripts on the main thread, applied by the physics thread
     int               m_num_command_beams = 0;     //!< TODO: Remove! Spawner context only; likely unused feature
 
     Skidmark*         m_skid_trails[MAX_WHEELS*2] = {};
