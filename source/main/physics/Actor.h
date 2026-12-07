@@ -237,6 +237,7 @@ public:
     void              setBlinkType(BlinkType blink);
     void              toggleBlinkType(BlinkType blink);
     bool              usesTurnSignalRelaySound(); //!< True if the turn signal sound is played once per blink (needs blinking blinker flares).
+    void              updateTurnSignalSound(bool blinker_was_lit, bool blinker_lit); //!< Plays/stops the turn signal sound; only audible in the player's vehicle.
     bool              getCustomLightVisible(int number);
     void              setCustomLightVisible(int number, bool visible);
     bool              getBeaconMode() const { return m_lightmask & RoRnet::LIGHTMASK_BEACONS; }

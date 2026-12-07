@@ -3238,9 +3238,13 @@ void Actor::forceAllFlaresOff()
 
 void Actor::updateFlareStates(float dt)
 {
-    if (m_flares_mode == GfxFlaresMode::NONE) { return; }
-
     const bool blinker_was_lit = m_blinker_left_lit || m_blinker_right_lit;
+
+    if (m_flares_mode == GfxFlaresMode::NONE)
+    {
+        this->updateTurnSignalSound(false, false);
+        return;
+    }
 
     for (size_t i = 0; i < this->ar_flares.size(); i++)
     {
@@ -3298,13 +3302,32 @@ void Actor::updateFlareStates(float dt)
         }
     }
 
-    // Turn signal sound: play the sound once from the beginning each time the blinker lights come on, so the click
-    // always comes together with the light - whatever blink delay the vehicle uses. Not looped, so the sound can't
-    // wrap around on its own and click a second time.
-    const bool blinker_lit = m_blinker_left_lit || m_blinker_right_lit;
-    if (blinker_lit && !blinker_was_lit && this->getBlinkType() != BLINK_NONE && this->usesTurnSignalRelaySound())
+    this->updateTurnSignalSound(blinker_was_lit, m_blinker_left_lit || m_blinker_right_lit);
+}
+
+void Actor::updateTurnSignalSound(bool blinker_was_lit, bool blinker_lit)
+{
+    // The turn signal is only heard in the vehicle the player sits in (any camera) - like in reality, the relay click
+    // of other vehicles can't be heard.
+    const bool audible = this->getBlinkType() != BLINK_NONE && App::GetGameContext()->GetPlayerActor().GetRef() == this;
+    if (!audible)
     {
-        SOUND_RESTART_ONCE(ar_instance_id, SS_TRIG_TURN_SIGNAL);
+        if (SOUND_GET_STATE(ar_instance_id, SS_TRIG_TURN_SIGNAL))
+            SOUND_STOP(ar_instance_id, SS_TRIG_TURN_SIGNAL);
+        return;
+    }
+
+    if (this->usesTurnSignalRelaySound())
+    {
+        // Play the sound once from the beginning each time the blinker lights come on, so the click always comes
+        // together with the light - whatever blink delay the vehicle uses. Not looped, so it can't click twice.
+        if (blinker_lit && !blinker_was_lit)
+            SOUND_RESTART_ONCE(ar_instance_id, SS_TRIG_TURN_SIGNAL);
+    }
+    else
+    {
+        // No blinking blinker flares: free-running sound loop.
+        SOUND_START(ar_instance_id, SS_TRIG_TURN_SIGNAL);
     }
 }
 
@@ -3365,26 +3388,11 @@ void Actor::setBlinkType(BlinkType blink)
         break;
     }
 
-    if (!this->usesTurnSignalRelaySound())
-    {
-        // No blinking blinker flares: free-running sound loop.
-        if (blink != BLINK_NONE)
-            SOUND_START(ar_instance_id, SS_TRIG_TURN_SIGNAL);
-        else
-            SOUND_STOP(ar_instance_id, SS_TRIG_TURN_SIGNAL);
-        return;
-    }
-
-    if (blink == BLINK_NONE)
-    {
-        // Release the sound (it keeps its hardware source while the blinker is on).
-        SOUND_STOP(ar_instance_id, SS_TRIG_TURN_SIGNAL);
-        return;
-    }
+    // The turn signal sound is started/stopped by `updateTurnSignalSound()`.
 
     // Whenever the blinker gets switched on (or changes direction), all blinker flares start their cycle together
     // with the lights in the 'on' phase. Marking them as unlit makes `updateFlareStates()` play the click right away.
-    if (blink != prev_blink)
+    if (blink != BLINK_NONE && blink != prev_blink)
     {
         for (size_t i = 0; i < ar_flares.size(); i++)
         {
