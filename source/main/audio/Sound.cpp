@@ -52,7 +52,7 @@ void Sound::computeAudibility(Vector3 pos)
     }
 
     // first check if the sound is finished!
-    if (!loop && should_play && hardware_index != -1)
+    if (!loop && !hold_source && should_play && hardware_index != -1)
     {
         int value = 0;
         alGetSourcei((ALuint)sound_manager->getHardwareSource(hardware_index), AL_SOURCE_STATE, &value);
@@ -125,6 +125,7 @@ void Sound::play()
 void Sound::stop()
 {
     should_play = false;
+    hold_source = false;
     sound_manager->recomputeSource(source_index, REASON_STOP, 0.0f, NULL);
 }
 

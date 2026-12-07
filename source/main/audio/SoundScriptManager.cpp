@@ -128,6 +128,25 @@ void SoundScriptManager::trigOnce(int actor_id, int trig, int linkType, int link
     }
 }
 
+void SoundScriptManager::trigRestartOnce(int actor_id, int trig, int linkType, int linkItemID)
+{
+    if (disabled)
+        return;
+
+    // Mark the trigger as started, so `trigStop()` releases the sounds (and their hardware sources) again.
+    state_map[linkType][linkItemID][actor_id][trig] = true;
+
+    for (int i = 0; i < free_trigs[trig]; i++)
+    {
+        const SoundScriptInstancePtr& inst = trigs[trig + i * SS_MAX_TRIG];
+
+        if (inst && inst->actor_id == actor_id && inst->sound_link_type == linkType && inst->sound_link_item_id == linkItemID)
+        {
+            inst->restartOnce();
+        }
+    }
+}
+
 void SoundScriptManager::trigStart(const ActorPtr& actor, int trig, int linkType, int linkItemID)
 {
     if (disabled)
@@ -1384,6 +1403,21 @@ void SoundScriptInstance::runOnce()
             return;
         }
         stop_sound->play();
+    }
+}
+
+void SoundScriptInstance::restartOnce()
+{
+    for (int i = 0; i < templ->free_sound; i++)
+    {
+        if (sounds[i])
+        {
+            // No `stop()` first - that would give the hardware source away, and with all sources in use the sound
+            // might not get one back. Playing a source again restarts it from the beginning.
+            sounds[i]->setHoldSource(true);
+            sounds[i]->setLoop(false);
+            sounds[i]->play();
+        }
     }
 }
 

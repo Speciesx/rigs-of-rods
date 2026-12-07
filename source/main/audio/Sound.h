@@ -53,6 +53,7 @@ public:
     /// no Doppler shift and no obstruction filtering. Meant for ambient sounds like rain, wind or thunder.
     void setRelative(bool relative);
     bool isRelative() const { return relative; }
+    void setHoldSource(bool hold) { hold_source = hold; } //!< Keep the hardware source when a non-looping sound has finished, until `stop()`.
     void setEnabled(bool e);
     void play();
     void stop();
@@ -90,6 +91,7 @@ private:
     bool enabled;
     bool should_play;
     bool relative = false;
+    bool hold_source = false;
 
     // this value is changed dynamically, depending on whether the input is played or not.
     int hardware_index;
