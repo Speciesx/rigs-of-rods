@@ -1308,19 +1308,19 @@ void GameContext::UpdateSkyInputEvents(float dt)
 
         if (RoR::App::GetInputEngine()->getEventBoolValue(EV_SKY_INCREASE_TIME))
         {
-            time_multiplier = 1.0f;
+            time_multiplier = 2.0f; // SkyX used to be updated twice per frame; key speeds doubled to stay the same
         }
         else if (RoR::App::GetInputEngine()->getEventBoolValue(EV_SKY_INCREASE_TIME_FAST))
         {
-            time_multiplier = 2.0f;
+            time_multiplier = 4.0f;
         }
         else if (RoR::App::GetInputEngine()->getEventBoolValue(EV_SKY_DECREASE_TIME))
         {
-            time_multiplier = -1.0f;
+            time_multiplier = -2.0f;
         }
         else if (RoR::App::GetInputEngine()->getEventBoolValue(EV_SKY_DECREASE_TIME_FAST))
         {
-            time_multiplier = -2.0f;
+            time_multiplier = -4.0f;
         }
         else if (App::gfx_sky_time_cycle->getBool())
         {

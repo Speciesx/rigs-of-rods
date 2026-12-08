@@ -55,7 +55,7 @@ SkyXManager::SkyXManager(Ogre::String configFile)
 
 	mSkyX->create();
 
-	RoR::App::GetAppContext()->GetOgreRoot()->addFrameListener(mSkyX);
+	// No Ogre frame listener: SkyXManager::update() is the single update path (was updated twice per frame).
 	RoR::App::GetAppContext()->GetRenderWindow()->addListener(mSkyX);
 
 	// Needed for precipitation (ported from Caelum) to know which viewports to create compositor instances for.
@@ -90,7 +90,6 @@ SkyXManager::~SkyXManager()
     // Removes the precipitation compositor from the (persistent) viewport
     mSkyX->detachViewport(RoR::App::GetAppContext()->GetViewport());
 
-    RoR::App::GetAppContext()->GetOgreRoot()->removeFrameListener(mSkyX);
     RoR::App::GetAppContext()->GetRenderWindow()->removeListener(mSkyX);
     mSkyX->remove();
 
