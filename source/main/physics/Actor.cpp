@@ -904,6 +904,122 @@ int Actor::getWheelNodeCount() const
     return m_wheel_node_count;
 }
 
+Ogre::Vector3 Actor::getWheelPosition(int wheel)
+{
+    if (wheel < 0 || wheel >= ar_num_wheels || ar_state == ActorState::DISPOSED)
+        return Ogre::Vector3::ZERO;
+
+    // Actor's frame from the main camera nodes, like getDirection()
+    const Ogre::Vector3 fwd = this->getDirection();
+    const Ogre::Vector3 roll = ar_main_camera_dir_corr * this->GetCameraRoll();
+    Ogre::Vector3 up = roll.crossProduct(fwd);
+    if (fwd.isZeroLength() || up.isZeroLength())
+        return Ogre::Vector3::ZERO;
+    up.normalise();
+    if (up.y < 0.f)
+        up = -up; // the roll node may be on either side; assume the actor is not upside down
+    const Ogre::Vector3 right = fwd.crossProduct(up).normalisedCopy();
+
+    const wheel_t& w = ar_wheels[wheel];
+    const Ogre::Vector3 rel = w.wh_axis_node_0->AbsPosition.midPoint(w.wh_axis_node_1->AbsPosition) - this->getPosition();
+    return Ogre::Vector3(rel.dotProduct(right), rel.dotProduct(up), rel.dotProduct(fwd));
+}
+
+bool Actor::isWheelPropelled(int wheel) const
+{
+    return wheel >= 0 && wheel < ar_num_wheels && ar_wheels[wheel].wh_propulsed != WheelPropulsion::NONE;
+}
+
+bool Actor::isWheelBraked(int wheel) const
+{
+    return wheel >= 0 && wheel < ar_num_wheels && ar_wheels[wheel].wh_braking != WheelBraking::NONE;
+}
+
+bool Actor::isWheelOnGround(int wheel) const
+{
+    if (wheel < 0 || wheel >= ar_num_wheels || ar_wheels[wheel].wh_is_detached)
+        return false;
+    const wheel_t& w = ar_wheels[wheel];
+    if (!w.debug_force.isZeroLength()) // contact forces of the tyre nodes in the last physics update
+        return true;
+    // also soft ground (mud) without friction force, and water
+    for (int i = 0; i < w.wh_num_nodes; i++)
+    {
+        if (w.wh_nodes[i]->nd_has_ground_contact || w.wh_nodes[i]->nd_has_mesh_contact || w.wh_nodes[i]->nd_under_water)
+            return true;
+    }
+    return false;
+}
+
+float Actor::getWheelSlip(int wheel) const
+{
+    if (!this->isWheelOnGround(wheel))
+        return 0.f;
+    const wheel_t& w = ar_wheels[wheel];
+    // speed of the wheel over the ground: its centre, without the part along its axis
+    const Ogre::Vector3 axis = (w.wh_axis_node_1->AbsPosition - w.wh_axis_node_0->AbsPosition).normalisedCopy();
+    Ogre::Vector3 v = w.wh_axis_node_0->Velocity.midPoint(w.wh_axis_node_1->Velocity);
+    v -= axis * v.dotProduct(axis);
+    const float ground = v.length(), spin = std::abs(w.wh_speed);
+    const float speed = std::max(ground, spin);
+    if (speed < 1.f)
+        return 0.f; // standing: the tyre nodes always move a little
+    // spinning or locked: works on any ground, also in mud and water
+    const float longitudinal = std::abs(spin - ground) / speed;
+    // sliding at the contact patch (sideways too), from the friction of the ground; ignores the small creep of a rolling tyre
+    const float sliding = std::max(0.f, w.debug_slip.length() - 0.3f) / speed;
+    return Ogre::Math::Clamp(std::max(longitudinal, sliding), 0.f, 1.f);
+}
+
+float Actor::getWheelAbsCoef(int wheel) const
+{
+    return (wheel >= 0 && wheel < ar_num_wheels) ? ar_wheels[wheel].wh_alb_coef : 1.f;
+}
+
+float Actor::getWheelTcCoef(int wheel) const
+{
+    return (wheel >= 0 && wheel < ar_num_wheels) ? ar_wheels[wheel].wh_tc_coef : 1.f;
+}
+
+int Actor::getWheelDiffCount() const
+{
+    return m_num_wheel_diffs;
+}
+
+int Actor::getWheelDiffWheel(int diff, int n) const
+{
+    if (diff < 0 || diff >= m_num_wheel_diffs || !m_wheel_diffs[diff])
+        return -1;
+    return (n == 0) ? m_wheel_diffs[diff]->di_idx_1 : ((n == 1) ? m_wheel_diffs[diff]->di_idx_2 : -1);
+}
+
+int Actor::getWheelDiffTypeOf(int diff) const
+{
+    if (diff < 0 || diff >= m_num_wheel_diffs || !m_wheel_diffs[diff])
+        return -1;
+    return (int)m_wheel_diffs[diff]->GetActiveDiffType();
+}
+
+int Actor::getAxleDiffCount() const
+{
+    // like the physics: the transfer case's differential follows the others while 4WD is engaged
+    return (m_transfer_case && m_transfer_case->tr_4wd_mode) ? m_num_axle_diffs + 1 : m_num_axle_diffs;
+}
+
+int Actor::getAxleDiffAxle(int diff, int n) const
+{
+    if (diff < 0 || diff >= this->getAxleDiffCount() || !m_axle_diffs[diff])
+        return -1;
+    return (n == 0) ? m_axle_diffs[diff]->di_idx_1 : ((n == 1) ? m_axle_diffs[diff]->di_idx_2 : -1);
+}
+
+int Actor::getAxleDiffTypeOf(int diff) const
+{
+    if (diff < 0 || diff >= this->getAxleDiffCount() || !m_axle_diffs[diff])
+        return -1;
+    return (int)m_axle_diffs[diff]->GetActiveDiffType();
+}
+
 void Actor::calcNodeConnectivityGraph()
 {
     int i;
