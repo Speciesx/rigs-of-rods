@@ -32,8 +32,30 @@
 #include "Utils.h"
 #include "GUIUtils.h"
 
+#include <set>
+
 using namespace RoR;
 using namespace GUI;
+
+/// Loads the vehicle's preview image ('-mini' file); nullptr if it can't be used.
+/// Mods may ship one the render system rejects, e.g. a DXT .dds of 512x511 - D3D11 requires
+/// block-compressed sizes to be multiples of 4. Such a file is skipped (once logged) instead of throwing every frame.
+static Ogre::TexturePtr LoadPreviewTexture(const std::string& filename)
+{
+    static std::set<std::string> failed;
+    if (failed.count(filename))
+        return nullptr;
+    try
+    {
+        return Ogre::TextureManager::getSingleton().load(filename, RGN_CACHE);
+    }
+    catch (Ogre::Exception& e)
+    {
+        failed.insert(filename);
+        LOG(fmt::format("[RoR|VehicleInfo] Cannot show preview image '{}': {}", filename, e.getDescription()));
+        return nullptr;
+    }
+}
 
 // Sizes are relative to font size (multiply by `ImGui::GetFontSize()`)
 const float HELP_TEXTURE_WIDTH = 32.f;
@@ -152,10 +174,13 @@ void VehicleInfoTPanel::Draw(RoR::GfxActor* actorx)
 
     ImVec2 name_pos = ImGui::GetCursorPos();
     ImVec2 tabs_pos;
+    Ogre::TexturePtr preview_tex;
     if (actorx->GetActor()->getUsedActorEntry()->filecachename != "")
     {
-        Ogre::TexturePtr preview_tex = Ogre::TextureManager::getSingleton().load(
-            actorx->GetActor()->getUsedActorEntry()->filecachename, RGN_CACHE);
+        preview_tex = LoadPreviewTexture(actorx->GetActor()->getUsedActorEntry()->filecachename);
+    }
+    if (preview_tex)
+    {
         // Scale the image
         const ImVec2 max_preview_size = MAX_PREVIEW_SIZE * ImGui::GetFontSize();
         ImVec2 size(preview_tex->getWidth(), preview_tex->getHeight());
@@ -176,7 +201,7 @@ void VehicleInfoTPanel::Draw(RoR::GfxActor* actorx)
 
     // === DRAW TAB BAR ===
     
-    if (actorx->GetActor()->getUsedActorEntry()->filecachename != "")
+    if (preview_tex)
     {
         ImGui::SetCursorPos(tabs_pos);
     }
