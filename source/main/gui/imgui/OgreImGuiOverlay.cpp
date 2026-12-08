@@ -315,13 +315,13 @@ void ImGuiOverlay::ImGUIRenderable::updateVertexData(const ImVector<ImDrawVert>&
     if (bind->getBindings().empty() || bind->getBuffer(0)->getNumVertices() != size_t(vtxBuf.size()))
     {
         bind->setBinding(0, HardwareBufferManager::getSingleton().createVertexBuffer(
-                                sizeof(ImDrawVert), vtxBuf.size(), HardwareBuffer::HBU_WRITE_ONLY));
+                                sizeof(ImDrawVert), vtxBuf.size(), HBU_CPU_TO_GPU));
     }
     if (!mRenderOp.indexData->indexBuffer ||
         mRenderOp.indexData->indexBuffer->getNumIndexes() != size_t(idxBuf.size()))
     {
         mRenderOp.indexData->indexBuffer = HardwareBufferManager::getSingleton().createIndexBuffer(
-            HardwareIndexBuffer::IT_32BIT, idxBuf.size(), HardwareBuffer::HBU_WRITE_ONLY);
+            HardwareIndexBuffer::IT_32BIT, idxBuf.size(), HBU_CPU_TO_GPU);
     }
     // Copy all vertices
     bind->getBuffer(0)->writeData(0, vtxBuf.size_in_bytes(), vtxBuf.Data, true);
