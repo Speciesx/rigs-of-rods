@@ -106,6 +106,21 @@ public:
     bool              isNodeWheelTire(int nodeNumber);     //!< Is node marked as wheel tire? Note some wheel models use only tire nodes. See https://docs.rigsofrods.org/vehicle-creation/fileformat-truck/#wheels
     int               getWheelNodeCount() const;
     float             getWheelSpeed() const { return ar_wheel_speed; }
+    // Individual wheels and differentials (e.g. for dashboards); an invalid index gives 0 / false / -1
+    int               getWheelCount() const { return ar_num_wheels; }
+    Ogre::Vector3     getWheelPosition(int wheel);         //!< Centre of the wheel's axis relative to the actor's centre: x = right, y = up, z = forward [m].
+    bool              isWheelPropelled(int wheel) const;   //!< Driven by the engine (follows the transfer case).
+    bool              isWheelBraked(int wheel) const;
+    bool              isWheelOnGround(int wheel) const;    //!< A tyre node touches the ground (also mud), a mesh or the water.
+    float             getWheelSlip(int wheel) const;       //!< 0..1: spinning/locked (wheel vs. ground speed) or sliding at the contact patch; 0 below 1 m/s.
+    float             getWheelAbsCoef(int wheel) const;    //!< 1 = anti-lock brake not active, less = it reduces this wheel's brake force.
+    float             getWheelTcCoef(int wheel) const;     //!< 1 = traction control not active, less = it reduces this wheel's drive torque.
+    int               getWheelDiffCount() const;           //!< Inter-wheel differentials: one per driven axle.
+    int               getWheelDiffWheel(int diff, int n) const; //!< Wheel `n` (0 or 1) of the inter-wheel differential.
+    int               getWheelDiffTypeOf(int diff) const;  //!< Active type: 0 = split, 1 = open, 2 = viscous, 3 = locked.
+    int               getAxleDiffCount() const;            //!< Inter-axle differentials, plus the transfer case while 4WD is engaged.
+    int               getAxleDiffAxle(int diff, int n) const; //!< Axle `n` (0 or 1) of the inter-axle differential, as index of its inter-wheel differential.
+    int               getAxleDiffTypeOf(int diff) const;   //!< Active type, see getWheelDiffTypeOf().
     void              reset(bool keep_position = false);   //!< call this one to reset a truck from any context
     float             getShockSpringRate(int shock_number);
     float             getShockDamping(int shock_number);
