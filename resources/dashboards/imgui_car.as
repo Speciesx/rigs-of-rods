@@ -74,7 +74,7 @@ enum Txt
     TX_COL_BG, TX_COL_FACE, TX_COL_NEEDLE, TX_BG_OPACITY, TX_UNITS, TX_UNITS_GAME, TX_SIZE, TX_ARRANGE, TX_ARRANGE_DONE, TX_ARRANGE_DONE_TIP, TX_SNAP, TX_ARRANGE_HINT, TX_RESET_LAYOUT, TX_OTHER_DASH, TX_KEY,
     TX_SIZE_POS, TX_APPLIES, TX_ALL_VEHICLES, TX_THIS_VEHICLE, TX_SAVE_VEHICLE, TX_USE_GLOBAL, TX_MAKE_GLOBAL,
     TX_TIP_SAVE_VEHICLE, TX_TIP_USE_GLOBAL, TX_TIP_MAKE_GLOBAL, TX_VEHICLE_HINT,
-    TX_TIP_SETTINGS, TX_TIP_FULL, TX_TIP_SMALL, TX_TIP_LIMITER, TX_TIP_HOLD, TX_TIP_ENGINE,
+    TX_TIP_SETTINGS, TX_TIP_FULL, TX_TIP_SMALL, TX_TIP_LIMITER, TX_TIP_HOLD, TX_TIP_ENGINE, TX_TIP_RANGE,
     TX_COUNT
 }
 
@@ -203,6 +203,7 @@ void InitTexts()
     S(TX_TIP_SETTINGS, "Dashboard settings", "Dashboard-Einstellungen", d);
     S(TX_TIP_FULL, "Show the full panel", "Volles Panel anzeigen", d);
     S(TX_TIP_SMALL, "Back to the small view", "Zur\u00fcck zur kleinen Ansicht", d);
+    S(TX_TIP_RANGE, "Shift the range (H-shift with ranges, in neutral)", "Bereich schalten (H-Schaltung mit Bereichen, im Leerlauf)", d);
     S(TX_TIP_LIMITER, "Set by the vehicle", "Vom Fahrzeug vorgegeben", d);
     S(TX_TIP_HOLD, "Hold", "Gedr\u00fcckt halten", d);
     S(TX_TIP_ENGINE, "Click to start or stop the engine", "Klick: Motor starten oder abstellen", d);
@@ -231,7 +232,9 @@ const int SH_ODO = 11;     // odometer and trip meter
 const int SH_ONE_BOOST = 12; // one gauge: small boost, pitch and roll gauges (off by default)
 const int SH_ONE_PITCH = 13;
 const int SH_ONE_ROLL = 14;
-const int SH_COUNT = 15;
+const int SH_ONE_TYRES = 15; // one gauge / two gauges: compact tyres & drive (off by default)
+const int SH_TWO_TYRES = 16;
+const int SH_COUNT = 17;
 
 int   g_view = VIEW_TWO;
 int   g_last_small_view = VIEW_TWO;
@@ -243,7 +246,7 @@ color g_col_rpm = COL_ACCENT;    // scale arc of the tachometer / power gauge, t
 color g_col_face = COL_TICK;     // dial face: scale ticks and numbers
 color g_col_needle = COL_TEXT;   // needles
 float g_scale_mul = 1.f;
-const array<bool> SHOW_DEF = { true, true, true, true, true, true, true, true, true, false, true, true, false, false, false };
+const array<bool> SHOW_DEF = { true, true, true, true, true, true, true, true, true, false, true, true, false, false, false, false, false };
 array<bool> g_show = SHOW_DEF;
 bool  g_save_pending = false;
 LocalStorageClass@ g_storage;
@@ -493,10 +496,24 @@ void ReleaseInputs()
     g_held_now.resize(0);
 }
 
+dictionary g_key_cache;       // event -> "Key: ..." (tooltips); refreshed every 2 s so changed bindings show up
+float g_key_cache_time = -1.f;
+
 string KeyOf(inputEvents ev)
 {
+    if (g_blink_time - g_key_cache_time > 2.f || g_blink_time < g_key_cache_time)
+    {
+        g_key_cache.deleteAll();
+        g_key_cache_time = g_blink_time;
+    }
+    const string id = formatInt(int(ev));
+    string res;
+    if (g_key_cache.get(id, res))
+        return res;
     const string k = inputs.getEventCommandTrimmed(ev);
-    return (k != "") ? T(TX_KEY) + ": " + k : "";
+    res = (k != "") ? T(TX_KEY) + ": " + k : "";
+    g_key_cache.set(id, res);
+    return res;
 }
 
 // ---- Vehicle readings (once per frame) ----
@@ -514,6 +531,7 @@ class Readings
     bool  has_engine;
     bool  electric;
     bool  running;
+    bool  contact;       // ignition on
     float rpm;
     float rpm_max;       // scale end
     float rpm_red;       // red from here (shift-up RPM)
@@ -548,10 +566,12 @@ float g_speed_max_kmh = 0.f;   // grows when exceeded, per vehicle
 float g_boost_max_psi = 25.f;
 int   g_actor_id = -1;
 float g_blink_time = 0.f;
+array<float> g_wheel_slip;     // per wheel, this frame
 
 void Read(float dt)
 {
-    const bool game_imperial = (console.cVarFind("gfx_speedo_imperial") !is null) && console.cVarFind("gfx_speedo_imperial").getBool();
+    CVarClass@ cv_imperial = console.cVarFind("gfx_speedo_imperial");
+    const bool game_imperial = (cv_imperial !is null) && cv_imperial.getBool();
     r.imperial = (g_units == 0) ? game_imperial : (g_units == 2);
     const float f = r.imperial ? MS_TO_MPH : MS_TO_KMH;
     r.speed_unit = r.imperial ? "mph" : "km/h";
@@ -573,13 +593,14 @@ void Read(float dt)
     r.cruise = thisActor.getCruiseControl() ? thisActor.getCruiseControlSpeed() * f : -1.f;
     r.limit = thisActor.getSpeedLimiterEnabled() ? thisActor.getSpeedLimit() * f : -1.f;
 
-    r.electric = false; r.running = false; r.turbo = false;
+    r.electric = false; r.running = false; r.contact = false; r.turbo = false;
     r.rpm = 0.f; r.power = 0.f; r.boost = 0.f; r.gear = 0; r.num_gears = 0;
-    r.autoselect = AUTOSWITCH_NEUTRAL; r.gear_range = 0; r.num_ranges = 1;
+    r.autoselect = AUTOSWITCH_NEUTRAL; r.gear_range = 0; r.num_ranges = 1; r.slip = 0.f;
     if (r.has_engine)
     {
         r.electric = eng.isElectric() || eng.getEngineType() == 101; // 'e'
         r.running = eng.isRunning();
+        r.contact = eng.hasContact();
         r.rpm = eng.getRPM();
         const float up = fmax(eng.getShiftUpRPM(), 1000.f);
         r.rpm_max = fmax(2000.f, Ceil(up * 1.2f, 1000.f));
@@ -605,9 +626,16 @@ void Read(float dt)
         if (r.mode == AUTO)
             r.autoselect = AutoSelectFromGear(r.autoselect, r.gear);
         r.gear_range = eng.getGearRange();
-        r.num_ranges = eng.getNumGearsRanges();
-        const float ground = abs(thisActor.getSpeed());
-        r.slip = (r.speed_ms > 1.f) ? clampf((r.speed_ms - ground) / r.speed_ms, 0.f, 1.f) : 0.f;
+        // ranges of 6 gears (getNumGearsRanges() = gears / 6 + 1 reports 2 ranges for a 6 speed gearbox)
+        r.num_ranges = clamp_i((r.num_gears + 5) / 6, 1, 3);
+    }
+    // slip of each wheel (physics); the bar shows the wheel that slips most
+    const int nw = thisActor.getWheelCount();
+    g_wheel_slip.resize(nw);
+    for (int i = 0; i < nw; i++)
+    {
+        g_wheel_slip[i] = thisActor.getWheelSlip(i);
+        r.slip = fmax(r.slip, g_wheel_slip[i]);
     }
 
     const double odo_div = r.imperial ? 1609.344 : 1000.0;
@@ -636,6 +664,7 @@ void Read(float dt)
         }
     }
     g_blink_time += dt;
+    BuildLamps();
 }
 
 float Ceil(float v, float step) { return ceil(v / step - 0.001f) * step; }
@@ -738,6 +767,7 @@ const int ST_ON = 1;    // blue
 const int ST_GREEN = 2;
 const int ST_WARN = 3;  // amber outline
 const int ST_BG = 4;    // like ST_OFF, on the instrument background
+const int ST_DISABLED = 5; // greyed out, not available right now
 
 bool Button(float x, float y, float w, float h, const string&in label, int state, const string&in tooltip, float size = 9.f)
 {
@@ -751,6 +781,7 @@ bool Button(float x, float y, float w, float h, const string&in label, int state
     if (state == ST_GREEN) { fill = COL_GREEN_BG; border = COL_GREEN; }
     if (state == ST_WARN)  { fill = COL_WARN_BG; border = COL_WARN; text = COL_WARN; }
     if (state == ST_BG)    { fill = hovered ? BgCol(0.1f) : BgCol(0.05f); border = BgBorder(); }
+    if (state == ST_DISABLED) { fill = COL_BTN; text = COL_DARK; }
     c.Rect(x, y, w, h, fill, border, 4.f);
     c.Text(x + w * 0.5f, y + h * 0.5f, label, size, text);
     if (hovered && tooltip != "")
@@ -857,41 +888,56 @@ string GearText()
 
 // ---- Odometer ----
 
-const color COL_ODO_DEC = Col(38, 48, 59); // cells of the decimals
+const color COL_ODO_DEC = Col(184, 50, 43);  // cell of the trip meter's decimal, like a mechanical counter
+const color COL_ODO_DEC_TEXT = Col(255, 255, 255);
 
 string OdoTotalText() // 6 digits, rolls over like a real odometer
 {
     return formatInt(int64(r.odo_total) % 1000000, "0", 6);
 }
 
-string OdoTripText() // 4 digits and 2 decimals
+string OdoTripText() // 4 digits and 1 decimal
 {
-    return formatFloat(r.odo_trip - floor(r.odo_trip / 10000.0) * 10000.0, "0", 7, 2);
+    return formatFloat(r.odo_trip - floor(r.odo_trip / 10000.0) * 10000.0, "0", 6, 1);
 }
 
-/// Digit cells centred at (cx, cy), unit above; the trip meter shows its decimals on lighter cells and gets a
-/// (small) reset button on the right
+/// Digit cells centred at (cx, cy), unit above; the trip meter shows its decimal on a red cell after a small gap
+/// with the decimal point, and gets a (small) reset button on the right
 void OdoCells(float cx, float cy, const string&in text, float size, const string&in label, bool trip)
 {
     const int dot = text.findFirst(".");
     const string digits = (dot >= 0) ? text.substr(0, dot) + text.substr(dot + 1) : text;
     const int n = int(digits.length());
     const int n_int = (dot >= 0) ? dot : n;
-    const float w = size * 0.7f, h = size * 1.25f, x0 = cx - n * w * 0.5f;
+    const float w = size * 0.7f, h = size * 1.25f;
+    const float gap = (n_int < n) ? w * 0.35f : 0.f; // room for the decimal point between the cells
+    const float total_w = n * w + gap, x0 = cx - total_w * 0.5f;
+    const float digit_w = c.Size("0123456789", size).x / 10.f; // see OdoDigit()
     c.Text(cx, cy - h * 0.5f - size * 0.5f, label, size * 0.744f, COL_MUTED);
-    c.Rect(x0 - 2.f, cy - h * 0.5f, n * w + 4.f, h, COL_INK, BgBorder(), 2.f);
+    c.Rect(x0 - 2.f, cy - h * 0.5f, total_w + 4.f, h, COL_INK, BgBorder(), 2.f);
     if (n_int < n)
-        c.Rect(x0 + n_int * w, cy - h * 0.5f + 1.f, (n - n_int) * w + 1.f, h - 2.f, COL_ODO_DEC, Col(0, 0, 0, 0), 1.5f);
+        c.Rect(x0 + n_int * w + gap, cy - h * 0.5f + 1.f, (n - n_int) * w + 1.f, h - 2.f, COL_ODO_DEC, Col(0, 0, 0, 0), 1.5f);
     for (int i = 0; i < n; i++)
     {
+        const float xi = x0 + w * i + ((i >= n_int) ? gap : 0.f); // left edge of cell i
         if (i > 0 && i != n_int)
-            c.Line(x0 + w * i, cy - h * 0.5f + 1.5f, x0 + w * i, cy + h * 0.5f - 1.5f, Col(30, 37, 46), 0.6f);
-        c.Text(x0 + w * (i + 0.5f), cy + size * 0.03f, digits.substr(i, 1), size, COL_TEXT);
+            c.Line(xi, cy - h * 0.5f + 1.5f, xi, cy + h * 0.5f - 1.5f, Col(30, 37, 46), 0.6f);
+        OdoDigit(xi + w * 0.5f, cy + size * 0.03f, digits.substr(i, 1), size, digit_w, (i >= n_int) ? COL_ODO_DEC_TEXT : COL_TEXT);
     }
     if (n_int < n)
-        c.dl.AddCircleFilled(c.P(x0 + n_int * w, cy + h * 0.3f), 0.8f * c.k, COL_TEXT, 6);
+        c.dl.AddCircleFilled(c.P(x0 + n_int * w + gap * 0.5f, cy + h * 0.3f), 0.8f * c.k, COL_TEXT, 6);
     if (trip)
-        TripResetButton(x0 + n * w + 4.f, cy, h * 0.55f);
+        TripResetButton(x0 + total_w + 4.f, cy, h * 0.55f);
+}
+
+/// One digit centred in its cell. ImGui measures text at the small base font size and rounds the width up to whole
+/// pixels; scaled up to the big odometer digits that pushed them visibly left of the cell centre. The width of ten
+/// digits divided by ten (digits have the same width) keeps that error at a tenth.
+void OdoDigit(float cx, float cy, const string&in d, float size, float digit_w, const color&in col)
+{
+    const vector2 p = c.P(cx, cy);
+    const float th = c.Size(d, size).y;
+    c.dl.AddText(vector2(p.x - digit_w * 0.5f, p.y - th * 0.5f), col, d, size * c.k);
 }
 
 /// Small reset button (left edge x, vertically centred at cy); clickable a bit beyond its frame
@@ -1073,57 +1119,75 @@ void GearStrip(float x, float y_bottom)
     }
 }
 
-/// Row of warning lights; returns the width
-const int LAMP_LEFT = 0, LAMP_RIGHT = 1, LAMP_LOW = 2, LAMP_HIGH = 3, LAMP_FOG = 4, LAMP_PBRAKE = 5, LAMP_TEXT = 6, LAMP_ENGINE = 7;
+/// Row of warning lights (right aligned at x_right); returns the width. `ls` scales it (row height LAMPS_H at LS),
+/// without `frame` no background is drawn (full panel header).
+const int LAMP_LEFT = 0, LAMP_RIGHT = 1, LAMP_LOW = 2, LAMP_HIGH = 3, LAMP_FOG = 4, LAMP_PBRAKE = 5, LAMP_TEXT = 6, LAMP_BATTERY = 7, LAMP_OIL = 8;
 
-float Lamps(float x_right, float y, bool draw)
+array<int> g_lamp_kinds;       // warning lights of this frame (BuildLamps)
+array<string> g_lamp_labels;
+array<color> g_lamp_cols;
+
+void AddLamp(int kind, const string&in label, const color&in col)
 {
+    g_lamp_kinds.insertLast(kind); g_lamp_labels.insertLast(label); g_lamp_cols.insertLast(col);
+}
+
+/// The warning lights and their state, once per frame (after Read())
+void BuildLamps()
+{
+    g_lamp_kinds.resize(0); g_lamp_labels.resize(0); g_lamp_cols.resize(0);
     const bool blink_on = (int(g_blink_time * 2.5f) % 2) == 0;
     const int blink = thisActor.getBlinkType();
-    array<int> kinds;
-    array<string> labels;
-    array<color> cols;
     const color OFF = COL_DARK;
-    kinds.insertLast(LAMP_LEFT);  labels.insertLast(""); cols.insertLast((blink_on && (blink == BLINK_LEFT || blink == BLINK_WARN)) ? COL_GREEN : OFF);
-    kinds.insertLast(LAMP_RIGHT); labels.insertLast(""); cols.insertLast((blink_on && (blink == BLINK_RIGHT || blink == BLINK_WARN)) ? COL_GREEN : OFF);
-    kinds.insertLast(LAMP_LOW);   labels.insertLast(""); cols.insertLast(thisActor.getHeadlightsVisible() ? COL_GREEN : OFF);
+    AddLamp(LAMP_LEFT, "", (blink_on && (blink == BLINK_LEFT || blink == BLINK_WARN)) ? COL_GREEN : OFF);
+    AddLamp(LAMP_RIGHT, "", (blink_on && (blink == BLINK_RIGHT || blink == BLINK_WARN)) ? COL_GREEN : OFF);
+    AddLamp(LAMP_LOW, "", thisActor.getHeadlightsVisible() ? COL_GREEN : OFF);
     if (thisActor.countFlaresByType(FLARE_TYPE_HIGH_BEAM) > 0)
-    {
-        kinds.insertLast(LAMP_HIGH); labels.insertLast(""); cols.insertLast(thisActor.getHighBeamsVisible() ? COL_ACCENT : OFF);
-    }
+        AddLamp(LAMP_HIGH, "", thisActor.getHighBeamsVisible() ? COL_ACCENT : OFF);
     if (thisActor.countFlaresByType(FLARE_TYPE_FOG_LIGHT) > 0)
+        AddLamp(LAMP_FOG, "", thisActor.getFogLightsVisible() ? COL_GREEN : OFF);
+    AddLamp(LAMP_PBRAKE, "P", thisActor.getParkingBrake() ? COL_RED : OFF);
+    AddLamp(LAMP_TEXT, "ABS", thisActor.getAntiLockBrake() ? COL_WARN : OFF);
+    AddLamp(LAMP_TEXT, "TC", thisActor.getTractionControl() ? COL_WARN : OFF);
+    AddLamp(LAMP_TEXT, "CC", thisActor.getCruiseControl() ? COL_ACCENT : OFF);
+    if (r.has_engine)
     {
-        kinds.insertLast(LAMP_FOG); labels.insertLast(""); cols.insertLast(thisActor.getFogLightsVisible() ? COL_GREEN : OFF);
+        // like a real car: battery (and oil pressure) light up red with the ignition on while the engine is off
+        const color warn = (r.contact && !r.running) ? COL_RED : OFF;
+        AddLamp(LAMP_BATTERY, "", warn);
+        if (!r.electric)
+            AddLamp(LAMP_OIL, "", warn);
     }
-    kinds.insertLast(LAMP_PBRAKE); labels.insertLast("P"); cols.insertLast(thisActor.getParkingBrake() ? COL_RED : OFF);
-    kinds.insertLast(LAMP_TEXT); labels.insertLast("ABS"); cols.insertLast(thisActor.getAntiLockBrake() ? COL_WARN : OFF);
-    kinds.insertLast(LAMP_TEXT); labels.insertLast("TC"); cols.insertLast(thisActor.getTractionControl() ? COL_WARN : OFF);
-    kinds.insertLast(LAMP_TEXT); labels.insertLast("CC"); cols.insertLast(thisActor.getCruiseControl() ? COL_ACCENT : OFF);
-    if (r.has_engine && !r.running)
-    {
-        kinds.insertLast(LAMP_ENGINE); labels.insertLast("!"); cols.insertLast(COL_RED);
-    }
-    float w = 12.f * LS;
+}
+
+float Lamps(float x_right, float y, bool draw, float ls = LS, bool frame = true)
+{
+    const array<int>@ kinds = g_lamp_kinds;
+    const array<string>@ labels = g_lamp_labels;
+    const array<color>@ cols = g_lamp_cols;
+    float w = 12.f * ls;
     for (uint i = 0; i < kinds.length(); i++)
-        w += ((kinds[i] == LAMP_TEXT) ? 22.f : 14.f) * LS + 5.f * LS;
+        w += ((kinds[i] == LAMP_TEXT) ? 22.f : 14.f) * ls + 5.f * ls;
     if (!draw)
         return w;
     const float x0 = x_right - w;
-    c.Rect(x0, y, w, LAMPS_H, BgCol(), BgBorder(), 6.f * LS);
-    float x = x0 + 8.f * LS;
-    const float cy = y + LAMPS_H * 0.5f;
+    const float lh = LAMPS_H * ls / LS;
+    if (frame)
+        c.Rect(x0, y, w, lh, BgCol(), BgBorder(), 6.f * ls);
+    float x = x0 + 8.f * ls;
+    const float cy = y + lh * 0.5f;
     for (uint i = 0; i < kinds.length(); i++)
     {
-        const float lw = ((kinds[i] == LAMP_TEXT) ? 22.f : 14.f) * LS;
+        const float lw = ((kinds[i] == LAMP_TEXT) ? 22.f : 14.f) * ls;
         const color col = cols[i];
         const float mx = x + lw * 0.5f;
         switch (kinds[i])
         {
         case LAMP_LEFT:
-            Arrow(mx, cy, -1.f, col, LS);
+            Arrow(mx, cy, -1.f, col, ls);
             break;
         case LAMP_RIGHT:
-            Arrow(mx, cy, 1.f, col, LS);
+            Arrow(mx, cy, 1.f, col, ls);
             break;
         case LAMP_LOW:
         case LAMP_HIGH:
@@ -1131,28 +1195,63 @@ float Lamps(float x_right, float y, bool draw)
         {
             // lamp body (half circle) with beams; low beam points down, fog light has a vertical cut
             c.dl.PathClear();
-            c.dl.PathArcTo(c.P(mx - 1.f * LS, cy), 5.f * LS * c.k, PI_F * 0.5f, PI_F * 1.5f, 8);
+            c.dl.PathArcTo(c.P(mx - 1.f * ls, cy), 5.f * ls * c.k, PI_F * 0.5f, PI_F * 1.5f, 8);
             c.dl.PathFillConvex(col);
-            const float d = (kinds[i] == LAMP_LOW) ? 2.f * LS : 0.f;
+            const float d = (kinds[i] == LAMP_LOW) ? 2.f * ls : 0.f;
             for (int b = -1; b <= 1; b++)
-                c.Line(mx + 1.f * LS, cy + b * 3.5f * LS, mx + 7.f * LS, cy + b * 3.5f * LS + d, col, 1.4f * LS);
+                c.Line(mx + 1.f * ls, cy + b * 3.5f * ls, mx + 7.f * ls, cy + b * 3.5f * ls + d, col, 1.4f * ls);
             if (kinds[i] == LAMP_FOG)
-                c.Line(mx + 4.f * LS, cy - 6.f * LS, mx + 4.f * LS, cy + 6.f * LS, col, 1.f * LS);
+                c.Line(mx + 4.f * ls, cy - 6.f * ls, mx + 4.f * ls, cy + 6.f * ls, col, 1.f * ls);
             break;
         }
+        case LAMP_BATTERY:
+            BatteryLamp(mx, cy, col, ls);
+            break;
+        case LAMP_OIL:
+            OilLamp(mx, cy, col, ls);
+            break;
         case LAMP_PBRAKE:
-        case LAMP_ENGINE:
-            c.dl.AddCircle(c.P(mx, cy), 6.f * LS * c.k, col, 16, 1.4f * LS * c.k);
-            c.Text(mx, cy, labels[i], 8.f * LS, col);
+            c.dl.AddCircle(c.P(mx, cy), 6.f * ls * c.k, col, 16, 1.4f * ls * c.k);
+            c.Text(mx, cy, labels[i], 8.f * ls, col);
             break;
         default:
-            c.dl.AddRect(c.P(x, cy - 6.f * LS), c.P(x + lw, cy + 6.f * LS), col, 2.f * LS * c.k, 15, 1.4f);
-            c.Text(mx, cy, labels[i], 7.5f * LS, col);
+            c.dl.AddRect(c.P(x, cy - 6.f * ls), c.P(x + lw, cy + 6.f * ls), col, 2.f * ls * c.k, 15, 1.4f);
+            c.Text(mx, cy, labels[i], 7.5f * ls, col);
             break;
         }
-        x += lw + 5.f * LS;
+        x += lw + 5.f * ls;
     }
     return w;
+}
+
+/// Charge warning light: battery with terminals, minus and plus
+void BatteryLamp(float cx, float cy, const color&in col, float sc)
+{
+    c.dl.AddRect(c.P(cx - 6.5f * sc, cy - 3.f * sc), c.P(cx + 6.5f * sc, cy + 5.f * sc), col, 1.f * sc * c.k, 15, 1.3f * sc * c.k);
+    c.Line(cx - 4.f * sc, cy - 3.f * sc, cx - 4.f * sc, cy - 5.f * sc, col, 1.8f * sc);
+    c.Line(cx + 4.f * sc, cy - 3.f * sc, cx + 4.f * sc, cy - 5.f * sc, col, 1.8f * sc);
+    // minus and plus with room to the sides of the battery
+    c.Line(cx - 4.3f * sc, cy + 1.f * sc, cx - 1.8f * sc, cy + 1.f * sc, col, 1.1f * sc);
+    c.Line(cx + 1.8f * sc, cy + 1.f * sc, cx + 4.3f * sc, cy + 1.f * sc, col, 1.1f * sc);
+    c.Line(cx + 3.05f * sc, cy - 0.25f * sc, cx + 3.05f * sc, cy + 2.25f * sc, col, 1.1f * sc);
+}
+
+/// Oil pressure warning light: oil can with a drop at the spout
+void OilLamp(float cx, float cy, const color&in col, float sc)
+{
+    c.dl.PathClear();
+    c.dl.PathLineTo(c.P(cx - 7.f * sc, cy + 4.f * sc));
+    c.dl.PathLineTo(c.P(cx - 7.f * sc, cy + 0.f * sc));
+    c.dl.PathLineTo(c.P(cx - 2.f * sc, cy - 1.5f * sc));
+    c.dl.PathLineTo(c.P(cx + 3.f * sc, cy - 1.5f * sc));
+    c.dl.PathLineTo(c.P(cx + 7.5f * sc, cy - 4.f * sc));
+    c.dl.PathLineTo(c.P(cx + 7.5f * sc, cy - 2.5f * sc));
+    c.dl.PathLineTo(c.P(cx + 3.f * sc, cy + 4.f * sc));
+    c.dl.PathStroke(col, true, 1.3f * sc * c.k);
+    c.Line(cx - 0.5f * sc, cy - 1.5f * sc, cx - 0.5f * sc, cy - 3.5f * sc, col, 1.2f * sc);
+    c.Line(cx - 2.f * sc, cy - 3.5f * sc, cx + 1.f * sc, cy - 3.5f * sc, col, 1.2f * sc);
+    c.Line(cx - 7.f * sc, cy + 0.f * sc, cx - 9.f * sc, cy - 2.f * sc, col, 1.2f * sc);
+    c.dl.AddCircleFilled(c.P(cx + 8.f * sc, cy + 3.5f * sc), 0.9f * sc * c.k, col, 8);
 }
 
 void Arrow(float cx, float cy, float dir, const color&in col, float sc = 1.f)
@@ -1212,7 +1311,8 @@ const int EL_C_GEAR = 12;
 const int EL_C_AIDS = 13;
 const int EL_C_LIGHTS = 14;
 const int EL_C_TYRES = 15;
-const int EL_COUNT = 16;
+const int EL_TYRES = 16;     // compact tyres & drive (minimal views)
+const int EL_COUNT = 17;
 const float GRID = 10.f;     // design units
 
 class Elem
@@ -1245,12 +1345,14 @@ vector2 ViewSize()
     {
         float w = 16.f + 2.f * ONE_R + STRIP_W + 8.f;
         if (OneSmallColumn()) w += 84.f + 8.f;
+        if (g_show[SH_ONE_TYRES]) w += TYM_W + 8.f;
         return vector2(fmax(w, Lamps(0.f, 0.f, false) + 16.f), 300.f + LAMPS_H - 22.f + 2.f * (ONE_R - 108.f));
     }
     if (g_view == VIEW_TWO)
     {
         float w = 8.f;
         if (ShowSmallColumn()) w += 84.f + 8.f;
+        if (g_show[SH_TWO_TYRES]) w += TYM_W + 8.f;
         if (g_show[SH_RPM] && r.has_engine) w += 212.f + 8.f;
         if (g_show[SH_GEAR] && r.has_engine) w += STRIP_W + 8.f;
         w += fmax(240.f, Lamps(0.f, 0.f, false)) + 8.f;
@@ -1293,6 +1395,8 @@ void BuildLayout(float W, float H)
         if (g_show[SH_ONE_ROLL])  { AddEl(EL_ROLL, x - 84.f, y - 84.f, 84.f, 84.f); y -= 90.f; }
         if (g_show[SH_ONE_PITCH]) { AddEl(EL_PITCH, x - 84.f, y - 84.f, 84.f, 84.f); y -= 90.f; }
         if (g_show[SH_ONE_BOOST] && r.turbo && !r.electric) AddEl(EL_BOOST, x - 84.f, y - 84.f, 84.f, 84.f);
+        if (OneSmallColumn()) x -= 92.f;
+        if (g_show[SH_ONE_TYRES]) AddEl(EL_TYRES, x - TYM_W, cy + R - TYM_H, TYM_W, TYM_H);
         if (g_show[SH_LAMPS])
             AddEl(EL_LAMPS, W - 8.f - lw, H - 8.f - LAMPS_H, lw, LAMPS_H);
         const float bw = 24.f + FullButtonWidth();
@@ -1326,10 +1430,12 @@ void BuildLayout(float W, float H)
         if (g_show[SH_ROLL])  { AddEl(EL_ROLL, x - 84.f, y - 84.f, 84.f, 84.f); y -= 90.f; }
         if (g_show[SH_PITCH]) { AddEl(EL_PITCH, x - 84.f, y - 84.f, 84.f, 84.f); y -= 90.f; }
         if (g_show[SH_BOOST] && r.turbo && !r.electric) AddEl(EL_BOOST, x - 84.f, y - 84.f, 84.f, 84.f);
+        if (ShowSmallColumn()) x -= 92.f;
+        if (g_show[SH_TWO_TYRES]) AddEl(EL_TYRES, x - TYM_W, bottom - TYM_H, TYM_W, TYM_H);
     }
     else
     {
-        AddEl(EL_HEADER, 8.f, 0.f, HeaderWidth(), 24.f);
+        AddEl(EL_HEADER, 8.f, 0.f, FullWidth() - 16.f, 24.f);
         float x = 8.f;
         if (g_show[SH_SPEED]) { AddEl(EL_C_SPEED, x, CARD_Y, 190.f, CARD_H); x += 198.f; }
         if (g_show[SH_RPM] && r.has_engine) { AddEl(EL_C_RPM, x, CARD_Y, 190.f, CARD_H); x += 198.f; }
@@ -1362,6 +1468,7 @@ void DrawElement(const Elem@ e)
     case EL_C_AIDS: CardAids(x, w); break;
     case EL_C_LIGHTS: CardLights(x, w); break;
     case EL_C_TYRES: CardTyres(x, w); break;
+    case EL_TYRES: TyresMini(x, y, w, h); break;
     }
 }
 
@@ -1437,12 +1544,21 @@ float FullWidth()
     if (g_show[SH_LAMPS]) w += 236.f + 8.f;
     if (g_show[SH_LIGHTS]) w += 200.f + 8.f;
     if (g_show[SH_TYRES]) w += 190.f + 8.f;
-    return fmax(w, 300.f);
+    return fmax(fmax(w, 300.f), HeaderWidth() + 16.f);
+}
+
+const float HDR_LS = 1.f; // warning lights in the full panel header: row height 22 like the header
+
+/// Width of the vehicle name in the header (design units). Without c.k: the layout asks for it (FullWidth()) before
+/// the scale is known, and c.k is 0 then.
+float HeaderNameWidth()
+{
+    return ImGui::CalcTextSize(thisActor.getTruckName()).x * 11.5f / ImGui::GetTextLineHeight();
 }
 
 float HeaderWidth()
 {
-    return c.Size(thisActor.getTruckName(), 11.5f).x / c.k + 80.f;
+    return HeaderNameWidth() + 12.f + Lamps(0.f, 0.f, false, HDR_LS, false) + 60.f;
 }
 
 /// Vehicle name, 'back to the small view' and settings
@@ -1451,6 +1567,8 @@ void DrawHeader(float x, float w)
     bool active;
     c.Rect(x, 0.f, w, 22.f, BgCol(0.035f), CardBorder(), 6.f);
     c.TextL(x + 8.f, 11.f, thisActor.getTruckName(), 11.5f, COL_TEXT);
+    // warning lights right after the name
+    Lamps(x + 8.f + HeaderNameWidth() + 12.f + Lamps(0.f, 0.f, false, HDR_LS, false), 0.f, true, HDR_LS, false);
     if (Area(x + w - 26.f, 0.f, 22.f, 22.f, active))
         g_open_settings = true;
     const bool hov = ImGui::IsItemHovered();
@@ -1502,7 +1620,7 @@ void CardSpeed(float x, float w)
         c.TextL(tx, by, FormatThousands(r.odo_total) + " " + r.odo_unit, 10.5f, COL_TEXT);
         const float bx = x + w - 18.f;
         TripResetButton(bx, by, 9.f);
-        const string trip = formatFloat(r.odo_trip - floor(r.odo_trip / 10000.0) * 10000.0, "", 0, 2);
+        const string trip = formatFloat(r.odo_trip - floor(r.odo_trip / 10000.0) * 10000.0, "", 0, 1); // one decimal like the trip meter
         c.TextR(bx - 5.f, by, trip, 10.5f, COL_TEXT);
         c.TextR(bx - 9.f - c.Size(trip, 10.5f).x / c.k, by, T(TX_ODO_TRIP), 10.5f, COL_MUTED);
     }
@@ -1570,17 +1688,18 @@ void CardGearbox(float x, float w)
         big = big.substr(0, 1);
         if (r.gear > 0) small = formatInt(r.gear);
     }
-    c.TextL(x + 12.f, CARD_Y + 46.f, big, 44.f, GearColor(big));
+    // the gear on the height of the first button row of the next card (DrawGrid)
+    c.TextL(x + 12.f, CARD_Y + 38.f, big, 44.f, GearColor(big));
     const float bw = c.Size(big, 44.f).x / c.k;
     if (small != "")
-        c.TextL(x + 18.f + bw, CARD_Y + 52.f, small, 22.f, COL_ACCENT);
-    c.TextL(x + 18.f + bw + ((small != "") ? c.Size(small, 22.f).x / c.k + 4.f : 0.f), CARD_Y + 56.f, "/ " + r.num_gears, 11.5f, COL_MUTED);
+        c.TextL(x + 18.f + bw, CARD_Y + 44.f, small, 22.f, COL_ACCENT);
+    c.TextL(x + 18.f + bw + ((small != "") ? c.Size(small, 22.f).x / c.k + 4.f : 0.f), CARD_Y + 47.f, "/ " + r.num_gears, 17.f, COL_MUTED);
 
     // mode
-    if (Button(x + 10.f, CARD_Y + 82.f, w - 20.f, 20.f, ModeName(), ST_OFF, KeyOf(EV_TRUCK_SWITCH_SHIFT_MODES), 10.f))
+    if (Button(x + 10.f, CARD_Y + 74.f, w - 20.f, 20.f, ModeName(), ST_OFF, KeyOf(EV_TRUCK_SWITCH_SHIFT_MODES), 10.f))
         Pulse(EV_TRUCK_SWITCH_SHIFT_MODES);
 
-    const float by = CARD_Y + 108.f, bh = 24.f;
+    const float by = CARD_Y + 100.f, bh = 24.f;
     if (r.mode == AUTO)
     {
         const array<string> names = { "R", "N", "D", "2", "1" };
@@ -1609,23 +1728,27 @@ void CardGearbox(float x, float w)
     if (Button(x + 14.f + hw, by + bh + 6.f, hw, bh, "+", ST_OFF, KeyOf(EV_TRUCK_SHIFT_UP), 14.f))
         Shift(1);
 
-    // ranges (H-shifter with ranges; only in neutral)
-    if (r.mode == MANUAL_RANGES && r.num_ranges > 1)
+    // range with -/+ (the range can only be shifted with the H-shift with ranges, in neutral - same rules as the keys)
+    const float ry = CARD_Y + CARD_H - 16.f;
+    c.TextL(x + 12.f, ry, T(TX_RANGE), 10.5f, COL_MUTED);
+    if (r.num_ranges > 1)
     {
-        const array<string> rn = { "Lo", "Mid", "Hi" };
+        const float rbw = 30.f, rbh = 20.f, rbx = x + w - 10.f - 2.f * rbw - 4.f;
+        // named like on real truck gearboxes: Low/High, or Low/Mid/High with three ranges
+        const array<string> rn2 = { "Low", "High" }, rn3 = { "Low", "Mid", "High" };
+        const int ri = clamp_i(r.gear_range, 0, r.num_ranges - 1);
+        c.TextR(rbx - 8.f, ry, (r.num_ranges == 2) ? rn2[ri] : rn3[ri], 10.5f, COL_TEXT);
         const array<inputEvents> re = { EV_TRUCK_SHIFT_LOWRANGE, EV_TRUCK_SHIFT_MIDRANGE, EV_TRUCK_SHIFT_HIGHRANGE };
-        const int n = clamp_i(r.num_ranges, 2, 3);
-        const float rw = (w - 20.f - (n - 1) * 4.f) / n;
-        for (int i = 0; i < n; i++)
-        {
-            if (Button(x + 10.f + i * (rw + 4.f), CARD_Y + CARD_H - 30.f, rw, 20.f, rn[i], (r.gear_range == i) ? ST_ON : ST_OFF, KeyOf(re[i]), 10.f))
-                Pulse(re[i]);
-        }
+        // RoR shifts the range only with the H-shift with ranges, in neutral (same rules as the keys)
+        const int st = (r.mode == MANUAL_RANGES && r.gear == 0) ? ST_OFF : ST_DISABLED;
+        if (Button(rbx, ry - rbh * 0.5f, rbw, rbh, "-", st, T(TX_TIP_RANGE), 14.f) && st != ST_DISABLED && r.gear_range > 0)
+            Pulse(re[r.gear_range - 1]);
+        if (Button(rbx + rbw + 4.f, ry - rbh * 0.5f, rbw, rbh, "+", st, T(TX_TIP_RANGE), 14.f) && st != ST_DISABLED && r.gear_range + 1 < r.num_ranges)
+            Pulse(re[r.gear_range + 1]);
     }
     else
     {
-        c.TextL(x + 12.f, CARD_Y + CARD_H - 16.f, T(TX_RANGE), 10.5f, COL_MUTED);
-        c.TextR(x + w - 12.f, CARD_Y + CARD_H - 16.f, (r.num_ranges > 1) ? formatInt(r.gear_range + 1) + " / " + r.num_ranges : "-", 10.5f, COL_TEXT);
+        c.TextR(x + w - 12.f, ry, "-", 10.5f, COL_TEXT);
     }
 }
 
@@ -1796,27 +1919,16 @@ void CardTyres(float x, float w)
     if (p >= 0.f)
         c.TextR(x + w - 10.f, CARD_Y + 12.f, (r.imperial ? formatInt(round_i(p)) + " psi" : formatFloat(p * PSI_TO_BAR, "", 0, 1) + " bar"), 11.5f, COL_TEXT);
 
-    // chassis seen from above, driven axles highlighted
-    const float cx = x + w * 0.5f, top = CARD_Y + 34.f, bot = CARD_Y + 128.f;
-    c.Rect(cx - 18.f, top, 36.f, bot - top, COL_INK, COL_DARK, 8.f);
-    const int tc = thisActor.getTransferCaseState();
-    const bool front_driven = (tc < 0) ? true : ((tc & 1) != 0);
-    const color front = front_driven ? COL_WARN : COL_DARK;
-    const color rear = COL_WARN;
-    c.Line(cx - 34.f, top + 14.f, cx + 34.f, top + 14.f, front_driven ? front : COL_DARK, 2.f);
-    c.Line(cx - 34.f, bot - 14.f, cx + 34.f, bot - 14.f, rear, 2.f);
-    c.Rect(cx - 42.f, top + 4.f, 10.f, 20.f, COL_GREEN, Col(0, 0, 0, 0), 2.f);
-    c.Rect(cx + 32.f, top + 4.f, 10.f, 20.f, COL_GREEN, Col(0, 0, 0, 0), 2.f);
-    c.Rect(cx - 42.f, bot - 24.f, 10.f, 20.f, (r.slip > 0.15f) ? COL_RED : COL_GREEN, Col(0, 0, 0, 0), 2.f);
-    c.Rect(cx + 32.f, bot - 24.f, 10.f, 20.f, (r.slip > 0.15f) ? COL_RED : COL_GREEN, Col(0, 0, 0, 0), 2.f);
-    c.TextL(x + 10.f, (top + bot) * 0.5f, (tc >= 0) ? (((tc & 1) != 0) ? T(TX_DRIVE_4WD) : T(TX_DRIVE_2WD)) : "", 10.f, COL_MUTED);
-
-    // slip bar
-    const float sy = CARD_Y + 142.f;
+    // chassis seen from above with the vehicle's axles (at most 4), driven axles and the differentials
+    const float cx = x + w * 0.5f, top = CARD_Y + 30.f, bot = CARD_Y + CARD_H - 54.f;
+    c.Rect(cx - TY_BODY, top, 2.f * TY_BODY, bot - top, COL_INK, COL_DARK, 10.f);
+    TyreChassis(x, cx, top, bot);
+    // slip bar, right above the tyre pressure row
+    const float sy = CARD_Y + CARD_H - 42.f;
     c.TextL(x + 10.f, sy, T(TX_SLIP), 10.f, COL_MUTED);
     c.Rect(x + 70.f, sy - 2.5f, w - 120.f, 5.f, COL_TRACK, Col(0, 0, 0, 0), 2.5f);
     c.Rect(x + 70.f, sy - 2.5f, (w - 120.f) * r.slip, 5.f, (r.slip > 0.15f) ? COL_RED : COL_ACCENT, Col(0, 0, 0, 0), 2.5f);
-    c.TextR(x + w - 10.f, sy, formatInt(round_i(r.slip * 100.f)) + " %", 10.f, COL_TEXT);
+    c.TextR(x + w - 10.f, sy, "max " + formatInt(round_i(r.slip * 100.f)) + " %", 10.f, COL_TEXT);
 
     // pressure buttons (hold)
     const float by = CARD_Y + CARD_H - 34.f, bw = (w - 26.f) * 0.5f;
@@ -1829,6 +1941,230 @@ void CardTyres(float x, float w)
     {
         c.Text(x + w * 0.5f, by + 12.f, T(TX_PRESSURE) + ": " + T(TX_NO_PRESSURE), 9.5f, COL_MUTED);
     }
+}
+
+// sizes of the chassis drawing in the tyres card
+const float TYM_W = 124.f;     // compact tyres & drive of the minimal views
+const float TYM_H = 174.f;
+
+/// Minimal views: chassis with axles, wheels and differentials plus the highest slip, no title, formula or buttons
+void TyresMini(float x, float y, float w, float h)
+{
+    c.Rect(x, y, w, h, BgCol(), BgBorder(), 10.f);
+    const float cx = x + w * 0.5f, top = y + 10.f, bot = y + h - 26.f;
+    c.Rect(cx - TY_BODY, top, 2.f * TY_BODY, bot - top, COL_INK, COL_DARK, 10.f);
+    TyreChassis(x, cx, top, bot, false);
+    c.Text(cx, y + h - 13.f, T(TX_SLIP) + " " + formatInt(round_i(r.slip * 100.f)) + " %", 10.f, (r.slip > 0.15f) ? COL_RED : COL_MUTED);
+}
+
+const float TY_BODY = 23.f;    // half width of the body
+const float TY_WW = 13.f;      // wheel
+const float TY_WH = 23.f;
+const float TY_GAP = 2.5f;     // between body and wheel
+const float TY_MIN = 30.f;     // axles at least this far apart
+
+class TyreAxle
+{
+    float z;              // longitudinal position of its first wheel [m], forward positive
+    array<int> left;      // wheels, inner first
+    array<int> right;
+    bool driven = false;
+    int diff = -1;        // inter-wheel differential
+    float y = 0.f;        // drawn at
+}
+
+/// Wheel colour by slip: green, yellow from 5 %, red at 60 %
+color SlipCol(float v)
+{
+    const color yel = Col(240, 200, 40);
+    if (v <= 0.05f) return COL_GREEN;
+    if (v < 0.25f) return LerpCol(COL_GREEN, yel, (v - 0.05f) / 0.2f);
+    return LerpCol(yel, COL_RED, fmin(1.f, (v - 0.25f) / 0.35f));
+}
+
+color LerpCol(const color&in a, const color&in b, float t)
+{
+    return color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
+
+/// Differential symbol (like the ISO differential lock light): open = ring, viscous = ring with a wave,
+/// locked = filled with a cross
+void DiffSymbol(float x, float y, int type, float rad)
+{
+    if (type == 3)
+    {
+        c.dl.AddCircleFilled(c.P(x, y), rad * c.k, COL_WARN, 16);
+        const float a = rad * 0.5f;
+        c.Line(x - a, y - a, x + a, y + a, COL_INK, rad * 0.28f);
+        c.Line(x - a, y + a, x + a, y - a, COL_INK, rad * 0.28f);
+        return;
+    }
+    c.dl.AddCircleFilled(c.P(x, y), rad * c.k, COL_INK, 16);
+    c.dl.AddCircle(c.P(x, y), rad * c.k, COL_MUTED, 16, rad * 0.2f * c.k);
+    if (type == 2)
+    {
+        const float a = rad * 0.5f;
+        c.Line(x - a, y + a * 0.3f, x - a * 0.3f, y - a * 0.3f, COL_MUTED, rad * 0.18f);
+        c.Line(x - a * 0.3f, y - a * 0.3f, x + a * 0.3f, y + a * 0.3f, COL_MUTED, rad * 0.18f);
+        c.Line(x + a * 0.3f, y + a * 0.3f, x + a, y - a * 0.3f, COL_MUTED, rad * 0.18f);
+    }
+}
+
+/// The vehicle's real axles (wheels grouped by their longitudinal position), at most 4 of them: wheels coloured by
+/// their slip, outlined in the air, a dot while ABS/TC acts on them; driven axles orange; the differentials
+array<TyreAxle@> g_ty_axles;   // axles of the current vehicle (BuildTyreAxles)
+int   g_ty_actor = -1;
+float g_ty_time = -1.f;
+
+/// Groups the wheels into axles by their longitudinal position (front first), sides by the lateral one (inner first).
+/// Wheels don't move much: rebuilt for a new vehicle, a changed wheel count or once a second.
+void BuildTyreAxles()
+{
+    const int nw = thisActor.getWheelCount();
+    int count = 0;
+    for (uint a = 0; a < g_ty_axles.length(); a++)
+        count += int(g_ty_axles[a].left.length() + g_ty_axles[a].right.length());
+    if (g_ty_actor == thisActor.getInstanceId() && count == nw && g_blink_time - g_ty_time < 1.f && g_blink_time >= g_ty_time)
+        return;
+    g_ty_actor = thisActor.getInstanceId();
+    g_ty_time = g_blink_time;
+    g_ty_axles.resize(0);
+
+    array<int> order;
+    array<float> zs, xs(nw);
+    for (int i = 0; i < nw; i++)
+    {
+        const vector3 p = thisActor.getWheelPosition(i);
+        xs[i] = p.x;
+        uint k = 0;
+        while (k < zs.length() && zs[k] >= p.z) k++;
+        order.insertAt(k, i); zs.insertAt(k, p.z);
+    }
+    for (uint n = 0; n < order.length(); n++)
+    {
+        const int i = order[n];
+        if (g_ty_axles.length() == 0 || abs(g_ty_axles[g_ty_axles.length() - 1].z - zs[n]) > 0.4f)
+        {
+            TyreAxle@ na = TyreAxle();
+            na.z = zs[n];
+            g_ty_axles.insertLast(na);
+        }
+        TyreAxle@ a = g_ty_axles[g_ty_axles.length() - 1];
+        uint k = 0; // inner first
+        if (xs[i] < 0.f)
+        {
+            while (k < a.left.length() && abs(xs[a.left[k]]) <= abs(xs[i])) k++;
+            a.left.insertAt(k, i);
+        }
+        else
+        {
+            while (k < a.right.length() && abs(xs[a.right[k]]) <= abs(xs[i])) k++;
+            a.right.insertAt(k, i);
+        }
+    }
+}
+
+void TyreChassis(float x, float cx, float top, float bot, bool formula = true)
+{
+    BuildTyreAxles();
+    array<TyreAxle@>@ axles = g_ty_axles;
+    // driven (follows the transfer case) and the differentials: every frame
+    for (uint a = 0; a < axles.length(); a++)
+    {
+        axles[a].driven = false;
+        axles[a].diff = -1;
+        for (uint k = 0; k < axles[a].left.length(); k++)
+            if (thisActor.isWheelPropelled(axles[a].left[k])) axles[a].driven = true;
+        for (uint k = 0; k < axles[a].right.length(); k++)
+            if (thisActor.isWheelPropelled(axles[a].right[k])) axles[a].driven = true;
+    }
+    for (int d = 0; d < thisActor.getWheelDiffCount(); d++)
+    {
+        const int a = TyreAxleOf(axles, thisActor.getWheelDiffWheel(d, 0));
+        if (a >= 0) axles[a].diff = d;
+    }
+
+    // drive formula: wheel positions x driven wheel positions (sides of the axles)
+    int pos = 0, driven = 0;
+    for (uint a = 0; a < axles.length(); a++)
+    {
+        const int sides = ((axles[a].left.length() > 0) ? 1 : 0) + ((axles[a].right.length() > 0) ? 1 : 0);
+        pos += sides;
+        if (axles[a].driven) driven += sides;
+    }
+    if (formula && pos > 0)
+        c.TextL(x + 10.f, (top + bot) * 0.5f, formatInt(pos) + "x" + formatInt(driven), 10.f, COL_MUTED);
+
+    // positions: by the real distances, but at least MIN apart so wheels and symbols don't touch
+    const uint shown = (axles.length() < 4) ? axles.length() : 4;
+    if (shown == 0)
+        return;
+    const float MIN = TY_MIN, y0 = top + 14.f, y1 = bot - 14.f;
+    const float zf = axles[0].z, zr = axles[shown - 1].z;
+    for (uint a = 0; a < shown; a++)
+        axles[a].y = (shown == 1 || zf - zr < 0.01f) ? ((shown == 1) ? (top + bot) * 0.5f : y0 + (y1 - y0) * a / (shown - 1)) : y0 + (y1 - y0) * (zf - axles[a].z) / (zf - zr);
+    for (uint a = 1; a < shown; a++)
+        axles[a].y = fmax(axles[a].y, axles[a - 1].y + MIN);
+    if (axles[shown - 1].y > y1)
+    {
+        axles[shown - 1].y = y1;
+        for (int a = int(shown) - 2; a >= 0; a--)
+            axles[a].y = fmin(axles[a].y, axles[a + 1].y - MIN);
+    }
+
+    // propeller shaft between the driven axles
+    float sy0 = 1e9f, sy1 = -1e9f;
+    for (uint a = 0; a < shown; a++)
+        if (axles[a].driven) { sy0 = fmin(sy0, axles[a].y); sy1 = fmax(sy1, axles[a].y); }
+    if (sy1 > sy0)
+        c.Line(cx, sy0, cx, sy1, COL_DARK, 1.8f);
+
+    for (uint a = 0; a < shown; a++)
+    {
+        TyreAxle@ ax = axles[a];
+        const int nl = clamp_i(int(ax.left.length()), 0, 2), nr = clamp_i(int(ax.right.length()), 0, 2); // max 2 per side
+        const float step = TY_WW + TY_GAP, inner = TY_BODY + TY_GAP; // wheels side by side outwards
+        c.Line(cx - inner - step * float(clamp_i(nl - 1, 0, 1)), ax.y, cx + inner + step * float(clamp_i(nr - 1, 0, 1)), ax.y, ax.driven ? COL_WARN : COL_DARK, 2.5f);
+        for (int k = 0; k < nl; k++) TyreWheel(ax.left[k], cx - inner - TY_WW - step * k, ax.y, true);
+        for (int k = 0; k < nr; k++) TyreWheel(ax.right[k], cx + inner + step * k, ax.y, false);
+        if (ax.diff >= 0)
+            DiffSymbol(cx, ax.y, thisActor.getWheelDiffTypeOf(ax.diff), 6.4f);
+    }
+    // inter-axle differentials (and the engaged transfer case) between the axles they connect
+    for (int d = 0; d < thisActor.getAxleDiffCount(); d++)
+    {
+        const int a0 = TyreAxleOf(axles, thisActor.getWheelDiffWheel(thisActor.getAxleDiffAxle(d, 0), 0));
+        const int a1 = TyreAxleOf(axles, thisActor.getWheelDiffWheel(thisActor.getAxleDiffAxle(d, 1), 0));
+        if (a0 >= 0 && a1 >= 0 && a0 != a1 && a0 < int(shown) && a1 < int(shown))
+            DiffSymbol(cx, (axles[a0].y + axles[a1].y) * 0.5f, thisActor.getAxleDiffTypeOf(d), 4.9f);
+    }
+    if (axles.length() > shown)
+        c.TextL(cx + TY_BODY + TY_GAP + TY_WW + 4.f, axles[shown - 1].y, "+" + formatInt(int(axles.length() - shown)), 9.f, COL_MUTED);
+}
+
+/// Index of the axle that holds wheel `w`, -1 if none
+int TyreAxleOf(array<TyreAxle@>@ axles, int w)
+{
+    if (w < 0)
+        return -1;
+    for (uint a = 0; a < axles.length(); a++)
+        if (axles[a].left.find(w) >= 0 || axles[a].right.find(w) >= 0)
+            return int(a);
+    return -1;
+}
+
+/// One wheel (left edge x, centred at y): colour by slip, outline in the air, dot outside while ABS/TC acts
+void TyreWheel(int i, float x, float y, bool left)
+{
+    const float ww = TY_WW, wh = TY_WH;
+    if (!thisActor.isWheelOnGround(i))
+    {
+        c.dl.AddRect(c.P(x, y - wh * 0.5f), c.P(x + ww, y + wh * 0.5f), COL_MUTED, 2.f * c.k, 15, 1.f * c.k);
+        return;
+    }
+    c.Rect(x, y - wh * 0.5f, ww, wh, SlipCol((uint(i) < g_wheel_slip.length()) ? g_wheel_slip[i] : 0.f), Col(0, 0, 0, 0), 2.f);
+    if (thisActor.getWheelAbsCoef(i) < 0.95f || thisActor.getWheelTcCoef(i) < 0.95f)
+        c.dl.AddCircleFilled(c.P(left ? x - 4.5f : x + ww + 4.5f, y), 2.5f * c.k, COL_ACCENT, 8);
 }
 
 /// Button that holds a global input event while pressed (tyre pressure uses the global input state)
@@ -1891,6 +2227,7 @@ void DrawSettings()
         changed = Show(SH_ONE_BOOST, TX_SH_BOOST, false) || changed;
         changed = Show(SH_ONE_PITCH, TX_SH_PITCH, false) || changed;
         changed = Show(SH_ONE_ROLL, TX_SH_ROLL, false) || changed;
+        changed = Show(SH_ONE_TYRES, TX_SH_TYRES, false) || changed;
         changed = Show(SH_GEAR, TX_SH_GEARSTRIP, false) || changed;
         changed = Show(SH_LAMPS, TX_SH_LAMPS, false) || changed;
         changed = Show(SH_VIEWBTN, TX_SH_VIEWBTN, false) || changed;
@@ -1904,6 +2241,7 @@ void DrawSettings()
         changed = Show(SH_BOOST, TX_SH_BOOST, false) || changed;
         changed = Show(SH_PITCH, TX_SH_PITCH, false) || changed;
         changed = Show(SH_ROLL, TX_SH_ROLL, false) || changed;
+        changed = Show(SH_TWO_TYRES, TX_SH_TYRES, false) || changed;
         changed = Show(SH_GEAR, TX_SH_GEARSTRIP, false) || changed;
         changed = Show(SH_LAMPS, TX_SH_LAMPS, false) || changed;
         changed = Show(SH_VIEWBTN, TX_SH_VIEWBTN, false) || changed;
@@ -2067,6 +2405,27 @@ void frameStep(float dt)
         base = vector2((scr.x - ds.x * k) * 0.5f, scr.y - ds.y * k - 8.f);
     base = base + vector2(g_grp_x[g_view] * k, g_grp_y[g_view] * k);
 
+    // Keep the whole view on the screen as one block. Clamping each element on its own let them pile up on top of
+    // each other at the screen edge when the dashboard was dragged off the screen.
+    {
+        const int vb = g_view * EL_COUNT;
+        const float pb = g_arrange ? 3.f : 1.f;
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (uint n = 0; n < g_elems.length(); n++)
+        {
+            const Elem@ e = g_elems[n];
+            x0 = fmin(x0, e.x + g_off_x[vb + e.id] - pb); x1 = fmax(x1, e.x + g_off_x[vb + e.id] + e.w + pb);
+            y0 = fmin(y0, e.y + g_off_y[vb + e.id] - pb); y1 = fmax(y1, e.y + g_off_y[vb + e.id] + e.h + pb);
+        }
+        if (x1 > x0)
+        {
+            const float sx = base.x + x0 * k, sy = base.y + y0 * k, sw = (x1 - x0) * k, sh = (y1 - y0) * k;
+            const float dx = clampf(sx, 0.f, fmax(0.f, scr.x - sw)) - sx, dy = clampf(sy, 0.f, fmax(0.f, scr.y - sh)) - sy;
+            base = base + vector2(dx, dy);
+            g_grp_x[g_view] += dx / k; g_grp_y[g_view] += dy / k; // dragging back reacts at once
+        }
+    }
+
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, vector2(0.f, 0.f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, color(0.f, 0.f, 0.f, 0.f));
@@ -2083,12 +2442,10 @@ void frameStep(float dt)
     {
         Elem@ e = g_elems[n];
         const float pad = g_arrange ? 3.f : 1.f; // room for the frame (and for the edges: the window snaps to whole pixels)
-        float ox = g_off_x[vi + e.id], oy = g_off_y[vi + e.id];
-        // keep it on the screen
-        const float sx = base.x + (e.x + ox - pad) * k, sy = base.y + (e.y + oy - pad) * k;
+        const float ox = g_off_x[vi + e.id], oy = g_off_y[vi + e.id];
+        // on the screen: the whole view is kept there above
+        const float cx = base.x + (e.x + ox - pad) * k, cy = base.y + (e.y + oy - pad) * k;
         const float sw = (e.w + 2.f * pad) * k, sh = (e.h + 2.f * pad) * k;
-        const float cx = clampf(sx, 0.f, fmax(0.f, scr.x - sw)), cy = clampf(sy, 0.f, fmax(0.f, scr.y - sh));
-        ox += (cx - sx) / k; oy += (cy - sy) / k;
 
         if (e.id == EL_BUTTONS || e.id == EL_HEADER)
             { done_pos = vector2(cx + sw, cy); done_bottom = cy + sh; }
