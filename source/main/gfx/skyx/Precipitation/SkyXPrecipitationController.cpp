@@ -202,8 +202,15 @@ namespace SkyX // Ported to SkyX by ohlidalp
         Ogre::CompositorManager* compMgr = Ogre::CompositorManager::getSingletonPtr();
 
         // Remove the precipitation compositor.
-		mCompInst->removeListener (this);
-        compMgr->removeCompositor(mViewport, PrecipitationController::COMPOSITOR_NAME);
+        // RIGSOFRODS: only if it is still in the chain - the chain may have dropped it already (e.g. after a
+        // failed render texture), and removeCompositor() throws then; this runs from destructors.
+        Ogre::CompositorChain* chain = compMgr->getCompositorChain(mViewport);
+        const size_t pos = chain->getCompositorPosition(PrecipitationController::COMPOSITOR_NAME);
+        if (pos != Ogre::CompositorChain::NPOS && chain->getCompositor(pos) == mCompInst)
+        {
+            mCompInst->removeListener (this);
+            chain->removeCompositor(pos);
+        }
         mCompInst = 0;
     }
 
