@@ -96,12 +96,15 @@ private:
 
     // Ogre::ResourceGroupListener
     void resourceGroupScriptingEnded(const Ogre::String& groupName) override; //!< Adds missing fragment programs, see FfpFragmentFix.h
+    void scriptParseStarted(const Ogre::String& name, bool& skip) override { m_parsing_script = true; }
+    void scriptParseEnded(const Ogre::String& name, bool skipped) override { m_parsing_script = false; }
 
     // Ogre::ScriptCompilerListener
     bool handleEvent(Ogre::ScriptCompiler *compiler, Ogre::ScriptCompilerEvent *evt, void *retval) override;
     void preConversion(Ogre::ScriptCompiler *compiler, Ogre::ConcreteNodeListPtr nodes) override;
 
     bool              m_base_resource_loaded;
+    bool              m_parsing_script = false; //!< Scripts are repaired only for OGRE's parser (see OgreScriptCompat.h), not for file copies (projects)
 };
 
 } // namespace RoR

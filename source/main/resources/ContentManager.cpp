@@ -25,6 +25,7 @@
 #include "Application.h"
 #include "ErrorUtils.h"
 #include "SoundScriptManager.h"
+#include "OgreScriptCompat.h"
 #include "SkinFileFormat.h"
 #include "Language.h"
 #include "PlatformUtils.h"
@@ -56,6 +57,7 @@
 #include "CgToGlsl.h"
 #include "D3D11ShaderFix.h"
 #include "FfpFragmentFix.h"
+#include <cstring>
 #include <regex>
 #include <map>
 #include <set>
@@ -180,6 +182,10 @@ void ContentManager::InitContentManager()
 
     Ogre::ScriptCompilerManager::getSingleton().setListener(this);
     Ogre::ResourceGroupManager::getSingleton().addResourceGroupListener(this); // see resourceGroupScriptingEnded()
+    // set listener if none has already been set - before the managed materials, so their scripts get the
+    // OGRE 1.x compatibility fixes too (see resourceStreamOpened())
+    if (!Ogre::ResourceGroupManager::getSingleton().getLoadingListener())
+        Ogre::ResourceGroupManager::getSingleton().setLoadingListener(this);
     MeshVertexColourFix::Install(); // RTSS: materials tracking vertex colours on meshes without them
 
     // Initialize "managed materials" first
@@ -187,10 +193,6 @@ void ContentManager::InitContentManager()
     //   They must be initialized before any content is loaded,
     //   otherwise material links are unresolved and loading ends with an exception
     this->InitManagedMaterials(RGN_MANAGED_MATS);
-
-    // set listener if none has already been set
-    if (!Ogre::ResourceGroupManager::getSingleton().getLoadingListener())
-        Ogre::ResourceGroupManager::getSingleton().setLoadingListener(this);
 
     // by default, display everything in the depth map
     Ogre::MovableObject::setDefaultVisibilityFlags(DEPTHMAP_ENABLED);
@@ -351,6 +353,31 @@ Ogre::DataStreamPtr ContentManager::resourceLoading(const Ogre::String& name, co
 
 void ContentManager::resourceStreamOpened(const Ogre::String& name, const Ogre::String& group, Ogre::Resource* resource, Ogre::DataStreamPtr& dataStream)
 {
+    // OGRE script files (materials, particles, overlays...) about to be parsed: repair OGRE 1.x syntax
+    // that OGRE 14 no longer accepts (see OgreScriptCompat.h). Credits: Zentro (ogre_14_RTSS_2026 branch).
+    if (!m_parsing_script || resource || !dataStream)
+        return;
+
+    bool is_script = Ogre::StringUtil::match(name, "*.overlay", false);
+    for (const Ogre::String& pattern : Ogre::ScriptCompilerManager::getSingleton().getScriptPatterns())
+        is_script = is_script || Ogre::StringUtil::match(name, pattern, false);
+    if (!is_script)
+        return;
+
+    std::string text = dataStream->getAsString();
+    std::vector<std::string> messages;
+    if (ApplyOgre111ScriptCompat(text, messages))
+    {
+        for (const std::string& msg : messages)
+            RoR::LogFormat("[RoR|ContentManager] Script with deprecated syntax '%s' (group '%s'), %s", name.c_str(), group.c_str(), msg.c_str());
+        Ogre::MemoryDataStream* fixed = OGRE_NEW Ogre::MemoryDataStream(dataStream->getName(), text.size());
+        std::memcpy(fixed->getPtr(), text.data(), text.size());
+        dataStream = Ogre::DataStreamPtr(fixed);
+    }
+    else
+    {
+        dataStream->seek(0);
+    }
 }
 
 bool ContentManager::resourceCollision(Ogre::Resource* resource, Ogre::ResourceManager* resourceManager)
