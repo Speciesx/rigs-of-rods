@@ -156,6 +156,41 @@ public:
      */
     float getWheelSpeed();   
 
+    /// @name Individual wheels and differentials
+    /// An invalid index gives 0 / false / -1.
+    /// @{
+
+    /// Number of wheels.
+    int getWheelCount();
+    /// Centre of the wheel's axis relative to the vehicle's centre: x = right, y = up, z = forward [m].
+    vector3 getWheelPosition(int wheel);
+    /// Is the wheel driven by the engine? Follows the transfer case (2WD/4WD).
+    bool isWheelPropelled(int wheel);
+    /// Does the wheel have brakes?
+    bool isWheelBraked(int wheel);
+    /// Does a tyre node touch the ground (also mud), a mesh or the water?
+    bool isWheelOnGround(int wheel);
+    /// 0..1: spinning or locked (wheel speed against its speed over the ground), or sliding at the contact patch
+    /// (also sideways); 0 in the air and below 1 m/s.
+    float getWheelSlip(int wheel);
+    /// 1 = anti-lock brake not active, less = it reduces this wheel's brake force.
+    float getWheelAbsCoef(int wheel);
+    /// 1 = traction control not active, less = it reduces this wheel's drive torque.
+    float getWheelTcCoef(int wheel);
+    /// Number of inter-wheel differentials (one per driven axle).
+    int getWheelDiffCount();
+    /// Wheel `n` (0 or 1) of the inter-wheel differential.
+    int getWheelDiffWheel(int diff, int n);
+    /// Active type of the inter-wheel differential: 0 = split, 1 = open, 2 = viscous, 3 = locked.
+    int getWheelDiffTypeOf(int diff);
+    /// Number of inter-axle differentials, plus the transfer case while 4WD is engaged.
+    int getAxleDiffCount();
+    /// Axle `n` (0 or 1) of the inter-axle differential, as index of the axle's inter-wheel differential.
+    int getAxleDiffAxle(int diff, int n);
+    /// Active type of the inter-axle differential, see getWheelDiffTypeOf().
+    int getAxleDiffTypeOf(int diff);
+    /// @}
+
     /**
      * Resets the truck.
      * @param reset_position true if you want to keep the truck at the current position.
