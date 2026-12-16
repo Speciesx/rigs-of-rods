@@ -127,6 +127,9 @@ void RoR::RegisterActorNative(asIScriptEngine *engine)
     result = engine->RegisterObjectMethod("BeamClass", "bool getSpeedLimiterEnabled()", asMETHOD(Actor, getSpeedLimiterEnabled), asCALL_THISCALL); ROR_ASSERT(result >= 0);
     result = engine->RegisterObjectMethod("BeamClass", "float getSpeedLimit()", asMETHOD(Actor, getSpeedLimit), asCALL_THISCALL); ROR_ASSERT(result >= 0);
     result = engine->RegisterObjectMethod("BeamClass", "float getTyrePressurePsi()", asMETHOD(Actor, getTyrePressurePsi), asCALL_THISCALL); ROR_ASSERT(result >= 0);
+    result = engine->RegisterObjectMethod("BeamClass", "double getOdometerTotal()", asMETHOD(Actor, getOdometerTotal), asCALL_THISCALL); ROR_ASSERT(result >= 0);
+    result = engine->RegisterObjectMethod("BeamClass", "double getOdometerUser()", asMETHOD(Actor, getOdometerUser), asCALL_THISCALL); ROR_ASSERT(result >= 0);
+    result = engine->RegisterObjectMethod("BeamClass", "void resetOdometerUser()", asMETHOD(Actor, resetOdometerUser), asCALL_THISCALL); ROR_ASSERT(result >= 0);
     result = engine->RegisterObjectMethod("BeamClass", "int getAxleDiffType()", asMETHOD(Actor, getAxleDiffType), asCALL_THISCALL); ROR_ASSERT(result >= 0);
     result = engine->RegisterObjectMethod("BeamClass", "int getWheelDiffType()", asMETHOD(Actor, getWheelDiffType), asCALL_THISCALL); ROR_ASSERT(result >= 0);
     result = engine->RegisterObjectMethod("BeamClass", "bool hasTransferCase()", asMETHOD(Actor, hasTransferCase), asCALL_THISCALL); ROR_ASSERT(result >= 0);

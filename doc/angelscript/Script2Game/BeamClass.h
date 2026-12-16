@@ -509,6 +509,21 @@ public:
      * @return State of a toggle-prop (animation with event lock) bound to the input event: -1 = none, 0 = off, 1 = on.
      */
     int getPropAnimKeyState(inputEvents);
+
+    /**
+     * @return Mileage of the vehicle [m]; vehicles on wheels keep it across sessions (one value per truck file).
+     */
+    double getOdometerTotal();
+
+    /**
+     * @return Trip meter [m]; also kept across sessions.
+     */
+    double getOdometerUser();
+
+    /**
+     * Sets the trip meter to 0.
+     */
+    void resetOdometerUser();
     
     //! @}
 
